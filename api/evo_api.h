@@ -1,0 +1,90 @@
+#ifndef EVO_API_H
+#define EVO_API_H
+
+typedef unsigned char  u8;
+typedef signed char    s8;
+typedef unsigned short u16;
+typedef signed short   s16;
+typedef unsigned int   u32;
+typedef signed int     s32;
+
+/* API table passed to app_main(AppAPI *api). Borrowed for the call; do not
+ * modify it or retain table/fb pointers across launches.
+ * `fb` is a 320x240 RGB565 back buffer (or direct OS surface on OOM).
+ * Struct sizes: v3=124 B, v4=128 B, v5=132 B.
+ */
+#define EVO_API_VERSION 5u
+#define EVO_NO_TRANSPARENT (-1)
+/* Text and draw_icon accept scales 1..EVO_TEXT_SCALE_MAX. */
+#define EVO_TEXT_SCALE_MAX 0x0fffffff
+
+typedef struct AppAPI {
+    volatile u16 *fb;                                   /* 00: current RGB565 drawing surface */
+    void (*clear)(u16 color);                           /* 04: fill whole drawing surface */
+    void (*fill_rect)(int x, int y, int w, int h, u16 color);              /* 08: clipped fill */
+    void (*draw_text)(int x, int y, const char *s, u16 color, int scale);  /* 12: transparent text */
+    void (*draw_text_center)(int cx, int y, const char *s, u16 color, int scale); /* 16 */
+    void (*draw_icon)(int x, int y, const unsigned char *bmp8, u16 color, int scale); /* 20 */
+    u16  (*wait_key)(void);                             /* 24: block until key, returns raw scancode */
+    u16  (*poll_key)(void);                             /* 28: non-blocking key read, 0 if none */
+    void (*delay)(u32 units);                           /* 32: coarse busy wait */
+    void (*get_time)(u32 *hour, u32 *minute);           /* 36: RTC hour/minute */
+    void (*fill_round)(int x, int y, int w, int h, u16 color);             /* 40: clipped rounded rect */
+    int  (*run_app)(int index);                         /* 44: run another app, return when it exits */
+    u32  app_count;                                     /* 48: number of installed apps */
+    void (*present)(void);                              /* 52: publish full frame; direct surface: no-op */
+    u32  (*ticks)(void);                                /* 56: monotonic nominal ms */
+    void (*delay_ms)(u32 ms);                           /* 60: interrupt-friendly ms wait */
+    void (*fill_circle)(int cx, int cy, int r, u16 color);                 /* 64: clipped filled circle */
+    void (*draw_line)(int x0, int y0, int x1, int y1, u16 color);          /* 68: clipped line */
+    void (*draw_rect)(int x, int y, int w, int h, u16 color);              /* 72: 1px outline */
+    void (*draw_pixel)(int x, int y, u16 color);        /* 76: clipped pixel */
+    void (*draw_sprite)(int x, int y, int w, int h, const u16 *pixels,
+                        int transparent);               /* 80: RGB565 sprite; transparent=-1 opaque */
+    void (*draw_text_bg)(int x, int y, const char *s, u16 fg, u16 bg, int scale); /* 84 */
+    u32  (*text_width)(const char *s, int scale);       /* 88: sum of CE glyph advances * scale */
+    int  (*save_write)(int slot, const void *data, u32 len); /* 92: slots 0..3, <=256 B; 0 ok, <0 err */
+    int  (*save_read)(int slot, void *data, u32 len);   /* 96: copy at most len; return stored length, <0 err */
+    u32  (*save_size)(int slot);                        /* 100: stored length, 0 empty */
+    u32  api_version;                                   /* 104: version supplied by runtime */
+    int  (*checkpoint)(void);                           /* 108: save heap checkpoint (diagnostic) */
+    int  (*set_time)(u32 hour, u32 minute);             /* 112: set RTC hh/mm, 0 ok or <0 invalid */
+    void (*uninstall)(void);                            /* 116: remove tile, hooks and snapshot */
+    int  (*ensure_persistent)(void);                    /* 120: create initial snapshot if absent */
+    void (*present_rows)(u32 first, u32 rows);           /* 124 */
+    int  (*key_down)(u16 key);                           /* 128 */
+} AppAPI;
+
+/* Raw key scancodes returned by wait_key()/poll_key(). */
+#define K_DOWN   1
+#define K_LEFT   2
+#define K_RIGHT  3
+#define K_UP     4
+#define K_ENTER  9
+#define K_CLEAR  15
+#define K_ALPHA  48
+#define K_2ND    54
+#define K_MODE   55
+#define K_DEL    56
+#define K_F5     49
+#define K_F4     50
+#define K_F3     51
+#define K_F2     52
+#define K_F1     53
+
+/* Raw digit scancodes 0..9 */
+#define K_D0 33
+#define K_D1 34
+#define K_D2 26
+#define K_D3 18
+#define K_D4 35
+#define K_D5 27
+#define K_D6 19
+#define K_D7 36
+#define K_D8 28
+#define K_D9 20
+
+/* Declare each app entry point with: EVO_ENTRY { ... } */
+#define EVO_ENTRY __attribute__((section(".text.entry"))) int app_main(AppAPI *api)
+
+#endif
