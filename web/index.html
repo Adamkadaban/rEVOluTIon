@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>rEVOluTIon | Jailbreak for the TI-84 Evo</title>
+    <link rel="icon" href="images/favicon.png">
+    <link href="https://fonts.googleapis.com/css?family=Heebo:400,700|Oxygen:700" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <style>
+        html, body { overflow-x: hidden; }
+        body { position: relative; }
+        .hero-title img { width: 560px; max-width: 92%; height: auto; }
+        @media (max-width: 640px) { .hero { padding-top: 70px !important; } .hero-title img { width: 340px; } }
+    </style>
+</head>
+<body class="is-boxed has-animations">
+
+<div style="width: 220px; position: absolute; text-align: center; line-height: 40px; color: #f0f0f0; box-shadow: 0 0 6px rgb(0 0 0 / 0.6); top: 40px; right: -50px; left: auto; transform: rotate(45deg); background: #c4501a; font-family: sans-serif; z-index: 99;"><a href="https://github.com/Adamkadaban/rEVOluTIon/releases/latest" target="_blank" style="color: white;">rEVOluTIon v1</a></div>
+
+<div class="body-wrap boxed-container">
+
+    <main>
+        <section class="hero text-center text-light" style="padding-top: 15px;">
+            <div class="hero-bg"></div>
+            <div class="hero-particles-container">
+                <canvas id="hero-particles"></canvas>
+            </div>
+            <div class="container-sm">
+                <div class="hero-inner">
+                    <div class="hero-copy">
+                        <h1 class="hero-title mt-0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="images/logo.png"><img src="images/rEVOluTIon.gif" width="1440" height="288" alt="rEVOluTIon" style="margin: auto"/></picture></h1>
+                        <p class="hero-paragraph" id="intro"><b>rEVOluTIon</b> is a <i>jailbreak</i> for TI-84 Evo calculators.<br>
+                            It brings back <abbr title="Assembly">ASM</abbr> programs and games!</p>
+                        <div class="hero-cta">
+                            <button id="getStartedBtn" class="button button-primary button-wide-mobile" style="margin: 3px">Get Started</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="features-extended section">
+            <div class="features-extended-inner section-inner">
+                <div class="features-extended-wrap">
+                    <div class="container">
+
+                        <div class="feature-extended" id="compatibility" style="padding-top: 20px">
+                            <div class="feature-extended-image">
+                                <div id="fadeCalcs" class="mockup-container">
+                                    <img class="device-mockup bottom" src="images/evo-calcs.png" alt="Two TI-84 Evo calculators">
+                                    <img id="fadeCalcsTop" class="device-mockup top" src="images/evo-calcs-jb.png" alt="" aria-hidden="true" />
+                                </div>
+                            </div>
+                            <div class="feature-extended-body">
+                                <h3 class="mt-0 mb-16">Compatibility</h3>
+                                <div class="m-0">
+                                    <div style="margin-bottom: 8px; display: inline-block">
+                                        <b>rEVOluTIon v1</b> supports OS <b>v7.1</b> only.
+                                    </div>
+                                    <ul>
+                                        <li><b>TI-84 Evo</b></li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+
+                        <hr style="width:200px">
+
+                        <h2 id="steps-title" style="margin-top: 0">Install Tutorial</h2>
+
+                        <div class="feature-extended" id="steps" style="justify-content: start !important; padding-top: 0;">
+                            <div class="feature-extended-body" style="width: 100% !important;">
+                                <h3 class="mt-0 mb-16">1. Connect your calculator</h3>
+                                <p>Back up anything important, then plug the TI-84 Evo into your computer with a USB-C cable and turn it on.</p>
+
+                                <h3 class="mt-0 mb-16">2. Run the installer</h3>
+                                <span>Choose your system, then run the command in a terminal:</span><br>
+                                <label><input type="radio" id="toggleUnix" name="toggleTutorial" checked> Linux / macOS</label>
+                                <label><input type="radio" id="toggleWin" name="toggleTutorial"> Windows</label>
+                                <!-- TODO: install commands, keep in sync with README.md -->
+                                <section id="tutorialUnix">
+                                    <pre class="command"><code># coming soon</code></pre>
+                                </section>
+                                <section id="tutorialWin">
+                                    <pre class="command"><code># coming soon</code></pre>
+                                </section>
+                                <br>
+
+                                <h3 class="mt-0 mb-16">3. That's it!</h3>
+                                <p>You are now able to launch ASM programs and games.</p>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="features-extended section">
+            <div class="features-extended-inner section-inner faq-section" style="margin: -30px -30px -50px;">
+                <div class="features-extended-wrap">
+                    <div class="container">
+                        <hr>
+                        <br>
+                        <div class="feature-extended" id="faq" style="justify-content: start !important; padding: 0;">
+                            <div class="feature-extended-body" style="width: 100% !important;">
+                                <h2 class="mt-0 mb-16">FAQ:</h2>
+                                <div id="faqDiv">
+                                    <button class="accordion" aria-expanded="false">A "jailbreak" for a calculator, really?</button>
+                                    <div class="panel">
+                                        <p>Well, as crazy as this may sound, sure! In practice, rEVOluTIon only restores the ability to run assembly programs.</p>
+                                    </div>
+
+                                    <button class="accordion" aria-expanded="false">... But why?</button>
+                                    <div class="panel">
+                                        <p>TI-84 calculators ran assembly programs and games for decades, and plenty of people got into programming that way. The Evo ships without a way to run them. rEVOluTIon gives that back.</p>
+                                        <p>Hopefully, more students can become more interested in programming now!</p>
+                                    </div>
+
+                                    <button class="accordion" aria-expanded="false">Is this related to arTIfiCE?</button>
+                                    <div class="panel">
+                                        <p>In spirit, yes! <a href="https://github.com/YvanTT/arTIfiCE" target="_blank">arTIfiCE</a> is the jailbreak that brought ASM back to the TI-83 Premium CE and TI-84 Plus CE family. rEVOluTIon does the same for the Evo, and this website is adapted from the arTIfiCE one.</p>
+                                    </div>
+
+                                    <button class="accordion" aria-expanded="false">There is an error / it crashed. What do I do?</button>
+                                    <div class="panel">
+                                        <p>While unlikely, if this happens, you can always reset your calculator (back up your files on your computer first) and try again. If it keeps happening, please <a href="https://github.com/Adamkadaban/rEVOluTIon/issues" target="_blank">open an issue</a>.</p>
+                                    </div>
+
+                                    <button class="accordion" aria-expanded="false">Will this void the warranty?</button>
+                                    <div class="panel">
+                                        <p>Most probably not, but no warranty promise can be made here.</p>
+                                    </div>
+
+                                    <button class="accordion" aria-expanded="false">Can I cheat with it?</button>
+                                    <div class="panel">
+                                        <p><b>No</b>. rEVOluTIon only restores functionality TI calculators had for dozens of years. It does not touch Press-To-Test / exam mode.</p>
+                                        <p style="color: white">rEVOluTIon is in no way a cheating tool. Cheating is not condoned here in any way.</p>
+                                    </div>
+
+                                    <button class="accordion" aria-expanded="false">Can I downgrade my OS with it?</button>
+                                    <div class="panel">
+                                        <p>No, considering rEVOluTIon only makes it possible for you to launch ASM programs, nothing else.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <br>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <footer class="site-footer">
+        <div class="footer-particles-container">
+            <canvas id="footer-particles"></canvas>
+        </div>
+        <div class="site-footer-top">
+            <section class="cta section text-light">
+                <div class="container-sm">
+                    <hr>
+                    <div class="cta-inner section-inner">
+                        <div class="cta-header text-center">
+                            <h4 class="section-paragraph">rEVOluTIon is fighting for you and the<br><i>freedom of peaceful assembly</i> ;-)</h4>
+                            <br>
+                            <small class="text-center">Huge thanks to <a href="https://yvantt.github.io/arTIfiCE/" target="_blank">arTIfiCE</a> for the inspiration. This website is based on theirs.<br>
+                                And thanks to <i>TexasToast</i> on Cemetech for <a href="https://www.cemetech.net/forum/viewtopic.php?p=316438#316438" target="_blank">coming up with the name</a>!</small>
+                            <br><br>
+                            <small class="text-center">
+                                <u>Legal notes:</u><br>
+                                This website is not affiliated with TI and everything was done independently.<br>
+                                Use <b>rEVOluTIon</b> at your own risk.<br>
+                                <em>Calculator renders from the TI-84 Evo media gallery, &copy; Texas Instruments. Game screens borrowed from <a href="https://github.com/YvanTT/arTIfiCE" target="_blank">arTIfiCE</a>.</em>
+                            </small>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </footer>
+</div>
+
+<script src="main.js"></script>
+</body>
+</html>
