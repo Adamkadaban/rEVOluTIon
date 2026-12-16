@@ -32,19 +32,20 @@
   if (!reducedMotion) {
 
     // Particle animation: some dots are big.LITTLE pairs (a big dot with a little one orbiting it)
+    const widthScale = function (w) {
+      return Math.min(2.2, Math.max(1, w / 1200))
+    }
+
+    const mouse = { x: 0, y: 0 }
+    window.addEventListener('mousemove', function (e) {
+      mouse.x = e.clientX
+      mouse.y = e.clientY
+    })
+
     let Bubble = function (parentNode) {
       let self = this
       self.parentNode = parentNode
       self.getCanvasSize()
-      window.addEventListener('resize', function () {
-        self.getCanvasSize()
-      })
-      self.mouseX = 0
-      self.mouseY = 0
-      window.addEventListener('mousemove', function (e) {
-        self.mouseX = e.clientX
-        self.mouseY = e.clientY
-      })
       self.randomise()
     }
 
@@ -62,8 +63,8 @@
       let self = this
       self.translateX = self.translateX - self.movementX
       self.translateY = self.translateY - self.movementY
-      self.posX += ((self.mouseX / (self.staticity / self.magnetism)) - self.posX) / self.smoothFactor
-      self.posY += ((self.mouseY / (self.staticity / self.magnetism)) - self.posY) / self.smoothFactor
+      self.posX += ((mouse.x / (self.staticity / self.magnetism)) - self.posX) / self.smoothFactor
+      self.posY += ((mouse.y / (self.staticity / self.magnetism)) - self.posY) / self.smoothFactor
 
       if (self.translateY + self.posY < 0 || self.translateX + self.posX < 0 || self.translateX + self.posX > self.canvasWidth) {
         self.randomise()
@@ -73,17 +74,17 @@
 
     Bubble.prototype.randomise = function () {
       let self = this
-      self.colors = ['237,120,43', '255,84,32', '255,200,80', '255,236,170', '196,80,26', '150,70,45']
+      self.colors = ['237,120,43', '255,84,32', '255,200,80', '255,236,170'] // the logo's LED colors
       self.velocity = 30 // Bubble levitation velocity (the higher the slower)
       self.smoothFactor = 50 // The higher, the smoother
       self.staticity = 30 // Increase value to make bubbles move slower on mousemove
       self.magnetism = 0.1 + Math.random() * 4
       self.color = self.colors[Math.floor(Math.random() * self.colors.length)]
-      self.alpha = self.generateDecimalBetween(5, 10) / 10
+      self.alpha = self.generateDecimalBetween(5, 9) / 10
       self.paired = Math.random() < 0.4
-      self.size = self.paired ? self.generateDecimalBetween(2.5, 4) : self.generateDecimalBetween(1, 4)
-      self.little = self.size * 0.35
-      self.orbit = self.size * 2.2
+      self.size = self.paired ? self.generateDecimalBetween(2.5, 3.5) : self.generateDecimalBetween(1.5, 3)
+      self.little = Math.max(1.2, self.size * 0.45)
+      self.orbit = self.size * 2.6
       self.angle = Math.random() * 2 * Math.PI
       self.spin = (Math.random() < 0.5 ? -1 : 1) * (0.01 + Math.random() * 0.015)
       self.posX = 0
@@ -98,7 +99,6 @@
       let self = this
       self.canvas = document.getElementById(selector)
       self.ctx = this.canvas.getContext('2d')
-      self.dpr = window.devicePixelRatio
     }
 
     Background.prototype.start = function () {
@@ -115,6 +115,8 @@
     Background.prototype.canvasSize = function () {
       let self = this
       self.container = self.canvas.parentNode
+      // Re-read every time: it changes with browser zoom or when moving between monitors
+      self.dpr = window.devicePixelRatio || 1
       // Determine window width and height
       self.w = self.container.offsetWidth
       self.h = self.container.offsetHeight
@@ -128,22 +130,31 @@
       self.canvas.style.height = self.h + 'px'
       // Scale down canvas
       self.ctx.scale(self.dpr, self.dpr)
+      self.scale = widthScale(self.w)
+      if (self.bubblesList) {
+        self.bubblesList.forEach(function (bubble) { bubble.getCanvasSize() })
+        self.generateBubbles()
+      }
     }
 
     Background.prototype.animate = function () {
       let self = this
       self.ctx.clearRect(0, 0, self.canvas.clientWidth, self.canvas.clientHeight)
+      const k = self.scale
       self.bubblesList.forEach(function (bubble) {
         bubble.update()
         self.ctx.translate(bubble.translateX, bubble.translateY)
         self.ctx.beginPath()
-        self.ctx.arc(bubble.posX, bubble.posY, bubble.size, 0, 2 * Math.PI)
+        self.ctx.arc(bubble.posX, bubble.posY, bubble.size * k, 0, 2 * Math.PI)
         self.ctx.fillStyle = 'rgba(' + bubble.color + ',' + bubble.alpha + ')'
+        self.ctx.shadowColor = 'rgba(' + bubble.color + ',' + (bubble.alpha * 0.9) + ')'
+        self.ctx.shadowBlur = bubble.size * 4 * k * self.dpr
         self.ctx.fill()
         if (bubble.paired) {
           bubble.angle += bubble.spin
+          const orbit = bubble.orbit * k
           self.ctx.beginPath()
-          self.ctx.arc(bubble.posX + Math.cos(bubble.angle) * bubble.orbit, bubble.posY + Math.sin(bubble.angle) * bubble.orbit, bubble.little, 0, 2 * Math.PI)
+          self.ctx.arc(bubble.posX + Math.cos(bubble.angle) * orbit, bubble.posY + Math.sin(bubble.angle) * orbit, bubble.little * k, 0, 2 * Math.PI)
           self.ctx.fill()
         }
         self.ctx.setTransform(self.dpr, 0, 0, self.dpr, 0, 0)
@@ -156,15 +167,18 @@
       return this.bubblesList.push(bubble)
     }
 
+    // Tops up or trims the list to the density for the current width
     Background.prototype.generateBubbles = function () {
       let self = this
-      for (let i = 0; i < self.bubbleDensity(); i++) {
+      const target = self.bubbleDensity()
+      while (self.bubblesList.length < target) {
         self.addBubble(new Bubble(self.canvas.parentNode))
       }
+      self.bubblesList.length = target
     }
 
     Background.prototype.bubbleDensity = function () {
-      return 15
+      return Math.round(15 * this.scale)
     }
 
     window.addEventListener('load', function () {
