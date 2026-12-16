@@ -57,7 +57,7 @@
                                 <h3 class="mt-0 mb-16">Compatibility</h3>
                                 <div class="m-0">
                                     <div style="margin-bottom: 8px; display: inline-block">
-                                        <b>rEVOluTIon v1</b> supports OS <b>v7.1</b> only.
+                                        <b>rEVOluTIon v1</b> supports OS <b>7.0.0.3996</b>.
                                     </div>
                                     <ul>
                                         <li><b>TI-84 Evo</b></li>
@@ -72,24 +72,28 @@
 
                         <div class="feature-extended" id="steps" style="justify-content: start !important; padding-top: 0;">
                             <div class="feature-extended-body" style="width: 100% !important;">
-                                <h3 class="mt-0 mb-16">1. Connect your calculator</h3>
+                                <h3 class="mt-0 mb-16">1. Download rEVOluTIon</h3>
+                                <p>Download the <a href="https://github.com/Adamkadaban/rEVOluTIon/archive/refs/heads/main.zip" target="_blank">project ZIP</a> and extract it. If you have git installed, clone the repository instead:</p>
+                                <pre class="command" style="margin-bottom: 28px"><code>git clone https://github.com/Adamkadaban/rEVOluTIon.git</code></pre>
+
+                                <h3 class="mt-0 mb-16">2. Connect your calculator</h3>
                                 <p>Back up anything important, then plug the TI-84 Evo into your computer with a USB-C cable and turn it on.</p>
 
-                                <h3 class="mt-0 mb-16">2. Run the installer</h3>
-                                <span>Choose your system, then run the command in a terminal:</span><br>
+                                <h3 class="mt-0 mb-16">3. Run the installer</h3>
+                                <span>Install Python 3, open a terminal in the extracted folder, and run the command for your system:</span><br>
                                 <label><input type="radio" id="toggleUnix" name="toggleTutorial" checked> Linux / macOS</label>
                                 <label><input type="radio" id="toggleWin" name="toggleTutorial"> Windows</label>
-                                <!-- TODO: install commands, keep in sync with README.md -->
+                                <!-- install commands, keep in sync with README.md -->
                                 <section id="tutorialUnix">
-                                    <pre class="command"><code># coming soon</code></pre>
+                                    <pre class="command"><code>python3 installer/install.py</code></pre>
                                 </section>
                                 <section id="tutorialWin">
-                                    <pre class="command"><code># coming soon</code></pre>
+                                    <pre class="command"><code>py installer\install.py</code></pre>
                                 </section>
                                 <br>
 
-                                <h3 class="mt-0 mb-16">3. That's it!</h3>
-                                <p>You are now able to launch ASM programs and games.</p>
+                                <h3 class="mt-0 mb-16">4. That's it!</h3>
+                                <p>You can now launch ASM programs and games.</p>
                             </div>
                         </div>
 
@@ -116,7 +120,7 @@
                                     <button class="accordion" aria-expanded="false">... But why?</button>
                                     <div class="panel">
                                         <p>TI-84 calculators ran assembly programs and games for decades, and plenty of people got into programming that way. The Evo ships without a way to run them. rEVOluTIon gives that back.</p>
-                                        <p>Hopefully, more students can become more interested in programming now!</p>
+                                        <p>Hopefully, more students will get interested in programming!</p>
                                     </div>
 
                                     <button class="accordion" aria-expanded="false">Is this related to arTIfiCE?</button>
@@ -131,18 +135,18 @@
 
                                     <button class="accordion" aria-expanded="false">Will this void the warranty?</button>
                                     <div class="panel">
-                                        <p>Most probably not, but no warranty promise can be made here.</p>
+                                        <p>Probably not, but no warranty promises can be made.</p>
                                     </div>
 
                                     <button class="accordion" aria-expanded="false">Can I cheat with it?</button>
                                     <div class="panel">
-                                        <p><b>No</b>. rEVOluTIon only restores functionality TI calculators had for dozens of years. It does not touch Press-To-Test / exam mode.</p>
-                                        <p style="color: white">rEVOluTIon is in no way a cheating tool. Cheating is not condoned here in any way.</p>
+                                        <p><b>No</b>. rEVOluTIon only restores functionality TI calculators had for decades. It does not touch Press-To-Test / exam mode.</p>
+                                        <p style="color: white">rEVOluTIon is not a cheating tool, and cheating is not condoned here.</p>
                                     </div>
 
                                     <button class="accordion" aria-expanded="false">Can I downgrade my OS with it?</button>
                                     <div class="panel">
-                                        <p>No, considering rEVOluTIon only makes it possible for you to launch ASM programs, nothing else.</p>
+                                        <p>No. rEVOluTIon only lets you launch ASM programs, nothing else.</p>
                                     </div>
                                 </div>
                             </div>
