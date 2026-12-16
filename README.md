@@ -8,6 +8,9 @@ Supported firmware: OS 7.0.0.3996. OS 7.1 is not supported yet.
 
 ## Install
 
+> [!NOTE]
+> Before installing, back up anything important first. rEVOluTIon is not affiliated with Texas Instruments. Use at your own risk.
+
 1. Download the [project ZIP](https://github.com/Adamkadaban/rEVOluTIon/archive/refs/heads/main.zip) and extract it. If you have git installed, clone the repository instead:
 ```bash
 git clone https://github.com/Adamkadaban/rEVOluTIon.git
@@ -17,12 +20,7 @@ git clone https://github.com/Adamkadaban/rEVOluTIon.git
    - Linux / macOS: `python3 installer/install.py`
    - Windows: `py installer\install.py`
 4. Follow the prompts.
-
-The installer checks your firmware, asks you to accept the risk, lets you choose apps, installs EVOKER, and automatically saves a boot snapshot. It downloads its USB client from a pinned commit of Evo-Programming/evo_usb_py, and fetches pyserial from a pinned commit on Windows.
-
-Back up anything important first. rEVOluTIon uses an exploit to load code into RAM and is not affiliated with Texas Instruments. Use at your own risk.
-
-After installation, open EVOKER from the HELP page of the home grid.
+5. After installation, open EVOKER from home menu grid.
 
 ## Recovery
 
