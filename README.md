@@ -1,5 +1,7 @@
 # rEVOluTIon
 
+![rEVOluTIon logo](./web/images/rEVOluTIon.gif)
+
 **rEVOluTIon** is a _jailbreak_ for TI EVO calculators with OS 7.1.
 It brings back ASM programs and games!
 
