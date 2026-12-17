@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rEVOluTIon installer for TI-84 Evo (OS 7.0.0.3996)."""
+"""rEVOluTIon installer for TI-84 Evo (OS 7.0.0.3996, 7.1.0.4421, 7.1.0.4404)."""
 from __future__ import annotations
 
 import argparse
@@ -106,6 +106,8 @@ def init_usb_client() -> None:
 
 JAILBREAK = ROOT / "jailbreak"
 SUPPORTED_OS = evopack.SUPPORTED_OS
+SUPPORTED_OS_VERSIONS = evopack.SUPPORTED_OS_VERSIONS
+DEVICE_OS = None
 
 EVO_CHUNK_NAMES = [f"evo{chr(ord('a') + i)}" for i in range(26)]
 
@@ -123,12 +125,12 @@ def _name_tokens(name: str) -> bytes:
     return bytes(out)
 
 
-def _archive_url(name_tokens: bytes, action: str = "xfr") -> str:
-    """Build a USB transfer/delete URL for an archived Python AppVar (type=15, memtarget=1, policy=1 overwrite)."""
+def _archive_url(name_tokens: bytes, action: str = "xfr", type_id: int = 15) -> str:
+    """Build a USB transfer/delete URL for an archived variable (memtarget=1, policy=1 overwrite)."""
     enc = evo_usb.url_encode_name_bytes(name_tokens + b"\x00\x00")
     if action == "del":
-        return f"hh01/del/var?name={enc}&type=15"
-    return f"hh01/xfr/var?name={enc}&type=15&memtarget=1&policy=1"
+        return f"hh01/del/var?name={enc}&type={type_id}"
+    return f"hh01/xfr/var?name={enc}&type={type_id}&memtarget=1&policy=1"
 
 
 def _binary_container(data: bytes, tokens: bytes) -> bytes:
@@ -155,13 +157,13 @@ def _source_container(name: str, source: str, tokens: bytes | None = None) -> by
     return _binary_container(appvar, tokens)
 
 
-def store_archive_container(name_tokens: bytes, container: bytes) -> None:
-    evo_usb._put_request(_archive_url(name_tokens, "xfr"), container)
+def store_archive_container(name_tokens: bytes, container: bytes, type_id: int = 15) -> None:
+    evo_usb._put_request(_archive_url(name_tokens, "xfr", type_id), container)
 
 
-def delete_archive_name(name_tokens: bytes) -> None:
+def delete_archive_name(name_tokens: bytes, type_id: int = 15) -> None:
     try:
-        evo_usb._put_request(_archive_url(name_tokens, "del"), b"\x00")
+        evo_usb._put_request(_archive_url(name_tokens, "del", type_id), b"\x00")
     except Exception:
         pass
 
@@ -326,7 +328,8 @@ def warning_page(os_version):
         while True:
             lines = page_header("Before you continue")
             lines += [
-                "  " + bold("Found TI-84 Evo") + "  " + dim("OS " + os_version),
+                "  " + bold("Found TI-84 Evo") + "  " + dim("OS " + os_version)
+                + "  " + green("supported"),
                 "",
                 "  This uses an exploit to load EVOKER into RAM. EVOKER is kept in the",
                 "  archive so you can run EVOSETUP again after a reboot. It is not",
@@ -494,21 +497,31 @@ def select_apps_cli(apps):
 
 def install(package: dict, selected: list[dict], ui: Progress) -> None:
     script_name = "evosetup"
+    target_os = DEVICE_OS or SUPPORTED_OS
     try:
         resident, modules, source = evopack.build_install_payload(
-            JAILBREAK, package, [a["id"] for a in selected]
+            JAILBREAK, package, [a["id"] for a in selected],
+            os_version=target_os,
         )
+        module_type = evopack.profiles.module_type_for_os(target_os)
     except Exception as exc:
         raise InstallError(f"Could not prepare installer payload: {exc}") from exc
     try:
         ui.begin("Storing EVOKER in archive...")
         for name in EVO_CHUNK_NAMES:
-            delete_archive_name(_name_tokens(name))
+            delete_archive_name(_name_tokens(name), module_type)
+            if module_type != 15:
+                delete_archive_name(_name_tokens(name), 15)
         delete_archive_name(_name_tokens(script_name))
         delete_archive_name(PY2RAM_TOKENS)
         for mod, raw in modules:
             tokens = _name_tokens(mod)
-            store_archive_container(tokens, raw)
+            if module_type == 18:
+                # 7.1 MPY modules (wire type 18) carry their name in the CBOR
+                # metadata; the named-URL transfer path only supports type 15.
+                evo_usb._put_request("hh01/xfr/var?memtarget=1&policy=1", raw)
+            else:
+                store_archive_container(tokens, raw, module_type)
         store_archive_container(
             _name_tokens(script_name),
             _source_container(script_name, source),
@@ -623,7 +636,7 @@ def main(argv=None) -> int:
         ])
     else:
         print("rEVOluTIon - TI-84 Evo installer")
-        print(f"Supported firmware: OS {SUPPORTED_OS}\n")
+        print(f"Supported firmware: OS {', '.join(SUPPORTED_OS_VERSIONS)}\n")
     try:
         info = evo_usb.get_device_info()
     except Exception:
@@ -635,25 +648,31 @@ def main(argv=None) -> int:
             print("No TI-84 Evo found. Connect it with a USB-C data cable and try again.")
         return 1
     pkg = str(info.get("pkg-version", "unknown"))
-    if pkg != SUPPORTED_OS:
+    if pkg not in SUPPORTED_OS_VERSIONS:
+        supported = ", ".join(SUPPORTED_OS_VERSIONS)
         if interactive:
             show_cursor()
             draw(page_header("Unsupported firmware") + [
                 f"  Found OS {pkg}.",
-                f"  This installer needs OS {SUPPORTED_OS}.",
+                f"  This installer needs OS {supported}.",
                 "  No changes were made.",
             ])
         else:
-            if pkg.startswith("7.1"):
-                print("\nOS 7.1 is not supported by this release yet. No changes were made.")
-            else:
-                print(f"\nUnsupported firmware. This installer needs OS {SUPPORTED_OS}. No changes were made.")
+            print(f"\nUnsupported firmware: detected OS {pkg}. "
+                  f"This installer needs OS {supported}. No changes were made.")
         return 1
+    global DEVICE_OS
+    DEVICE_OS = pkg
+    if not interactive:
+        print(f"Detected OS {pkg}: supported.\n")
     if args.app:
         if interactive:
             hide_cursor()
             clear_screen()
-            sys.stdout.write("\n".join(page_header("Installing app")) + "\n")
+            sys.stdout.write("\n".join(page_header("Installing app") + [
+                f"  Detected OS {pkg}: " + green("supported"),
+                "",
+            ]) + "\n")
             sys.stdout.flush()
         ui = Progress(interactive)
         try:

@@ -41,17 +41,11 @@ dyn_scan_loop:
     movs    r0, #0x11
     mov     r1, sp
     movs    r2, #8
-    movw    r12, #0xA184             @ 0x0015A184 archive lookup
-    movt    r12, #0x0015
-    orr     r12, r12, #1
-    blx     r12
+    bl      fw_call_archive_lookup
     cmp     r0, #0
     beq.w   dyn_scan_next
     mov     r1, r8
-    movw    r12, #0x3D30             @ 0x00103D30 describe archive record
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12
+    bl      fw_call_archive_desc
     ldr     r0, [r8, #0x24]          @ info+0x24 flash base, +0x1C inner offset
     cmp     r0, #0
     beq.w   dyn_scan_next
@@ -136,18 +130,12 @@ dynamic_run_slot:
     movs    r0, #0x11
     mov     r1, sp
     movs    r2, #8
-    movw    r12, #0xA184             @ 0x0015A184 archive lookup
-    movt    r12, #0x0015
-    orr     r12, r12, #1
-    blx     r12
+    bl      fw_call_archive_lookup
     cmp     r0, #0
     beq.w   dyn_run_fail
     mov     r1, sp
     add     r1, r1, #16
-    movw    r12, #0x3D30             @ 0x00103D30 describe archive record
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12
+    bl      fw_call_archive_desc
     ldr     r0, [sp, #16 + 0x24]     @ info+0x24 flash base, +0x1C inner offset
     cmp     r0, #0
     beq.w   dyn_run_fail

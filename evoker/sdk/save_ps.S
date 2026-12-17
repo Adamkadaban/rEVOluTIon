@@ -79,10 +79,7 @@ save_ensure_slot:
     movt    r1, #:upper16:PS_UID_HIGH
     movs    r2, #0                @ offset
     movs    r3, #256              @ capacity
-    movw    r12, #0x14F4
-    movt    r12, #0x0016
-    orr     r12, r12, #1
-    blx     r12                   @ PS_GET(uid_lo, uid_hi, off, cap, &dst, &actual)
+    bl      fw_call_ps_get         @ PS_GET(uid_lo, uid_hi, off, cap, &dst, &actual)
     ldr     r1, [sp, #4]
     add     sp, sp, #8
     cmp     r0, #0
@@ -159,10 +156,7 @@ sw_have_src:
     adds    r0, r0, #1
     movw    r1, #:lower16:PS_UID_HIGH
     movt    r1, #:upper16:PS_UID_HIGH
-    movw    r12, #0x15B8
-    movt    r12, #0x0016
-    orr     r12, r12, #1
-    blx     r12                   @ PS_SET(uid_lo, uid_hi, len, src, flags)
+    bl      fw_call_ps_set         @ PS_SET(uid_lo, uid_hi, len, src, flags)
     add     sp, sp, #8
     cbnz    r0, sw_bad
     str     r6, [r7]
@@ -228,10 +222,7 @@ spr_loop:
     adds    r0, r0, #1
     movw    r1, #:lower16:PS_UID_HIGH
     movt    r1, #:upper16:PS_UID_HIGH
-    movw    r12, #0x1564
-    movt    r12, #0x0016
-    orr     r12, r12, #1
-    blx     r12                   @ PS_REMOVE(uid_lo, uid_hi)
+    bl      fw_call_ps_remove      @ PS_REMOVE(uid_lo, uid_hi)
     adds    r4, r4, #1
     cmp     r4, #4
     blo     spr_loop

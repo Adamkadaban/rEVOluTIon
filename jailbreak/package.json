@@ -1,15 +1,19 @@
 {
   "format": 1,
-  "os": "7.0.0.3996",
+  "os": [
+    "7.0.0.3996",
+    "7.1.0.4421",
+    "7.1.0.4404"
+  ],
   "core": {
     "file": "core.bin",
-    "sha256": "aef37cd58205d9ea7b07836b9d4678bc343870b0bb1c585f150c33201c817f75",
+    "sha256": "4fa70f20497ab1bae4ec2179d8595a0ada3b7013b6affb1b543dd47c515ecc83",
     "size": 29312
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "14a1136a6ee1d85421f3f57cd3756532c5ef07fd1be3d416c9789686cf8af012",
-    "size": 288
+    "sha256": "736aa2961146f170e8e1895d1d13d79a84417835ee385c7d4ca9e8a510bdec2b",
+    "size": 602
   },
   "assets": {
     "icon_n": {

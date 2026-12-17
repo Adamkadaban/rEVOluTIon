@@ -215,6 +215,26 @@ class ComposeTests(unittest.TestCase):
         alloc = base64.b64decode(alloc_match.group(1))
         self.assertEqual(alloc, evopack.make_alloc_payload((self.root / "alloc_payload.bin").read_bytes(), len(resident)))
 
+    def test_build_install_payload_os_versions(self):
+        for os_version, expected_type, expected_marker in (
+            ("7.0.0.3996", 15, b"\x64type\x0f"),
+            ("7.1.0.4421", 18, b"\x64type\x12"),
+            ("7.1.0.4404", 18, b"\x64type\x12"),
+        ):
+            with self.subTest(os_version=os_version):
+                built, modules, source = evopack.build_install_payload(
+                    self.root, self.package, ["alpha"], os_version=os_version)
+                self.assertEqual(len(built), len(evopack.compose_resident(self.root, self.package, ["alpha"])))
+                self.assertEqual(len(modules), math.ceil(len(built) / evopack.CHUNK_SIZE))
+                for _, raw in modules:
+                    self.assertIn(expected_marker, raw[:80])
+                    body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
+                    self.assertEqual(mpypack._PackHelpers.evo_checksum(body), checksum)
+                self.assertIn(b"import evoa", source.encode())
+                self.assertEqual(evopack.profiles.module_type_for_os(os_version), expected_type)
+        with self.assertRaises(ValueError):
+            evopack.build_install_payload(self.root, self.package, ["alpha"], os_version="9.9.9.9")
+
 
 class AppPackageTests(unittest.TestCase):
     def test_app_package_roundtrip_and_validation(self):
@@ -256,8 +276,20 @@ class MpyTests(unittest.TestCase):
         raw = mpypack.build_module_bytes("evoa", b"hello")
         body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
         self.assertEqual(mpypack._PackHelpers.evo_checksum(body), checksum)
+        self.assertIn(b"\x64type\x0f", raw[:80])
         self.assertIn(b"hello", raw)
         self.assertIn(b"evoa", raw)
+
+    def test_type18_wrapper(self):
+        raw = mpypack.build_module_bytes("evoa", b"hello", module_type=18)
+        body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
+        self.assertEqual(mpypack._PackHelpers.evo_checksum(body), checksum)
+        self.assertIn(b"\x64type\x12", raw[:80])
+        self.assertIn(b"\x65flags\x01", raw[:80])
+        self.assertIn(b"hello", raw)
+        self.assertIn(b"evoa", raw)
+        with self.assertRaises(ValueError):
+            mpypack.build_module_bytes("evoa", b"hello", module_type=99)
 
 
 class AllocPayloadTests(unittest.TestCase):

@@ -8,17 +8,13 @@ backbuf_acquire:
     movs    r0, #1
     movw    r1, #0x5800
     movt    r1, #0x0002          @ 153600 bytes = 320*240*2
-    movw    r3, #0x62D1
-    movt    r3, #0x0044
-    blx     r3
+    bl      fw_call_alloc
     adr.w   r4, rt_bb_handle
     str     r0, [r4]
     movs    r1, #0
     str     r1, [r4, #4]          @ clear rt_bb_ptr even if allocation fails
     cbz     r0, bba_done
-    movw    r3, #0x38E9
-    movt    r3, #0x0044
-    blx     r3
+    bl      fw_call_resolve
     str     r0, [r4, #4]
     cbnz    r0, bba_done
     bl      backbuf_release       @ free this launch's unresolved handle
@@ -37,9 +33,7 @@ backbuf_release:
     adr.w   r4, api_table
     str     r1, [r4]              @ never leave api->fb pointing at freed storage
     cbz     r0, bbr_done
-    movw    r3, #0x3BA5
-    movt    r3, #0x0044
-    blx     r3
+    bl      fw_call_free
 bbr_done:
     pop     {r4, pc}
 
@@ -92,9 +86,7 @@ pr_done:
     bx      lr
 
 api_ticks:
-    movw    r3, #0x3245           @ 0x443244 | 1
-    movt    r3, #0x0044
-    bx      r3
+    b       fw_board_ticks
 
 api_delay_ms:
     push    {r4-r6, lr}
@@ -109,9 +101,7 @@ dm_loop:
     ite     hi
     movhi   r0, #10              @ bound requests as the stock utime path does
     movls   r0, r4
-    movw    r3, #0xBADD          @ relative tick wait, board slot 23 via OS
-    movt    r3, #0x0044
-    blx     r3
+    bl      fw_board_wait
     mov     r6, r0               @ zero on success
 dm_elapsed:
     bl      api_ticks
@@ -501,17 +491,24 @@ api_ensure_persistent:
     .org 0xA20
 post_install:
     push    {r3-r11, lr}
+    bl      fw_resolve
+    cbnz    r0, pi_have_fw
+    b.w     pi_fail
+pi_have_fw:
     adr.w   r6, start             @ resident payload base
     movw    r8, #:lower16:HEADER_OFF
     add     r8, r6, r8
     adr.w   r0, rt_install_handle
     ldr     r7, [r0]              @ allocation handle saved by loader
-    @ copy stock rows (56 words) and append our 15th row
-    movw    r0, #0x4B44
-    movt    r0, #0x0053
+    @ copy stock rows and append our row
+    movs     r12, #32              @ FW_IDX_ROW_COUNT
+    bl      fw_get_slot
+    lsls    r10, r0, #2           @ 16-byte rows -> 4 words each
+    movs     r12, #24              @ FW_IDX_STOCK_ROWS
+    bl      fw_get_slot
     ldr     r1, [r8, #HDR_ROWS_OFF]
     add     r2, r6, r1
-    movs    r3, #56
+    mov     r3, r10
 pi_rows:
     ldr     r1, [r0], #4
     str     r1, [r2], #4
@@ -540,8 +537,8 @@ pi_rows:
     str     r1, [r2, #24]
     str     r1, [r2, #28]
     @ copy stock Python metadata record (49 words)
-    movw    r0, #0xC5FC
-    movt    r0, #0x2009
+    movs     r12, #27              @ FW_IDX_PY_META
+    bl      fw_get_slot
     ldr     r1, [r8, #HDR_META_OFF]
     add     r2, r6, r1
     movs    r3, #49
@@ -582,7 +579,8 @@ pi_apps_done:
     @ descriptor
     ldr     r1, [r8, #HDR_DESC_OFF]
     add     r2, r6, r1
-    movs    r0, #0xB7
+    movs     r12, #35              @ FW_IDX_DESCRIPTOR_ID
+    bl      fw_get_slot
     str     r0, [r2, #0]
     ldr     r1, [r8, #HDR_META_OFF]
     add     r0, r6, r1
@@ -602,19 +600,19 @@ pi_apps_done:
     str     r7, [r2, #24]
     @ home grid globals
     ldr     r1, [r8, #HDR_ROWS_OFF]
-    add     r0, r6, r1
-    movw    r1, #0x3FD4
-    movt    r1, #0x200A
-    str     r0, [r1]
+    add     r4, r6, r1
+    movs     r12, #23              @ FW_IDX_ROW_SOURCE
+    bl      fw_get_slot
+    str     r4, [r0]
     ldr     r1, [r8, #HDR_DESC_OFF]
-    add     r0, r6, r1
-    movw    r1, #0x4194
-    movt    r1, #0x200A
-    str     r0, [r1]
-    movw    r1, #0x40CA
-    movt    r1, #0x200A
-    movs    r0, #0
-    strb    r0, [r1]
+    add     r4, r6, r1
+    movs     r12, #26              @ FW_IDX_APP_DIR
+    bl      fw_get_slot
+    str     r4, [r0]
+    movs     r12, #25              @ FW_IDX_REBUILD_FLAG
+    bl      fw_get_slot
+    movs    r1, #0
+    strb    r1, [r0]
     @ install title override
     bl      persist_install_title
     @ keep EVOSETUP/EVOA..EVOZ and PY2RAM archived for the next post-reboot launch
@@ -625,6 +623,9 @@ pi_apps_done:
     adr.w   r1, rt_install_mark
     str     r0, [r1]
     movs    r0, #1
+    pop.w   {r3-r11, pc}
+pi_fail:
+    movs    r0, #0
     pop.w   {r3-r11, pc}
 
     .p2align 2

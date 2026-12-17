@@ -46,6 +46,8 @@ event_entry:
     str     r0, [r4]
     adr.w   r4, rt_dyn_active
     str     r0, [r4]
+    bl      fw_resolve
+    cbz     r0, ev_other
     @ Drop any cached buffer handle/pointer from a previous session.
     adr.w   r4, rt_bb_handle
     movs    r0, #0
@@ -64,10 +66,9 @@ event_entry:
     adr.w   r4, rt_power_request
     ldr     r0, [r4]
     cbnz    r0, ev_finish
-    movw    r0, #0xEC08
-    movw    r3, #0x90C9
-    movt    r3, #0x0043
-    blx     r3
+    movs     r12, #33              @ FW_IDX_MODE_QA_ID
+    bl      fw_get_slot
+    bl      fw_call_mode_transition
 ev_finish:
     movs    r0, #0
     pop     {r4, pc}
@@ -109,6 +110,10 @@ icon_getter:
     .endm
 resident_init:
     push    {r4-r6, lr}
+    bl      fw_resolve
+    cbnz    r0, ri_have_fw
+    b.w     ri_done
+ri_have_fw:
     bl      get_fb
     adr.w   r1, api_table
     adr.w   r3, rt_os_fb
@@ -120,10 +125,10 @@ ri_set_fb:
     str     r2, [r1, #0]          @ fb = back buffer (or OS fb fallback)
     @ The OS busy-indicator timer draws a spinner in the status area while a
     @ blocking event handler owns the UI thread. Stop it while our app runs.
-    movw    r0, #0xC1D8
-    movt    r0, #0x200D
+    movs     r12, #29              @ FW_IDX_SPINNER
+    bl      fw_get_slot
     movs    r2, #0
-    strb    r2, [r0, #2]
+    strb    r2, [r0]
     @ Save area and font spacing come from the fixed layout header.
     adr     r4, start
     movw    r5, #:lower16:HEADER_OFF
@@ -192,6 +197,7 @@ ri_set_fb:
     orr     r2, r2, #1
     str     r2, [r1, #128]
     bl      dynamic_scan
+ri_done:
     pop     {r4-r6, pc}
 
 @ ---------------------------------------------------------------------------
@@ -594,9 +600,7 @@ dcc_return:
     pop.w   {r3-r11, pc}
 
 get_fb:
-    movw    r3, #0x3DC5
-    movt    r3, #0x0011
-    bx      r3
+    b       fw_board_getfb
 
 
 .include "sdk/runtime_extra.S"
@@ -656,18 +660,16 @@ read_key:
     adr.w   r4, rt_2nd_sticky
     ldr     r0, [r4]
     cbz     r0, rk_read_raw
-    @ 2nd is armed: observe the separate ON latch through OS slot 15.
-    movw    r3, #0xAE91
-    movt    r3, #0x0044
-    blx     r3
+    @ 2nd is armed: observe the separate ON latch through the board table.
+    bl      fw_board_onlatch
     cbz     r0, rk_read_raw
     @ Mirror the armed 2nd modifier into OS input state so the queued [5,0]
     @ ON event takes the stock shifted path after we unwind to the OS pump.
-    movw    r1, #0x72EC
-    movt    r1, #0x200C
-    ldrb    r2, [r1, #0xD]
+    movs     r12, #30              @ FW_IDX_SECOND_MOD
+    bl      fw_get_slot
+    ldrb    r2, [r0]
     orr     r2, r2, #1
-    strb    r2, [r1, #0xD]
+    strb    r2, [r0]
     adr.w   r1, rt_power_request
     movs    r0, #1
     str     r0, [r1]
@@ -675,9 +677,7 @@ rk_power:
     movs    r0, #15              @ K_CLEAR: unwind apps/launcher to OS
     pop     {r4, pc}
 rk_read_raw:
-    movw    r3, #0x3ED9
-    movt    r3, #0x0011
-    blx     r3
+    bl      fw_board_rawkey
     cbz     r0, rk_done
     cmp     r0, #54
     beq     rk_toggle_2nd

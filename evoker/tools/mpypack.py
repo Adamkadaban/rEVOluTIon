@@ -83,6 +83,22 @@ def wrap_type15(name, mpy, usb):
     )
     return body + usb.evo_checksum(body).to_bytes(2, 'big')
 
+def wrap_type18(name, mpy, usb):
+    name_b = name.encode('ascii')
+    inner_sections = _section(0, name_b) + _section(2, mpy)
+    inner = b'\x13\x02\xd8\x20' + struct.pack('<I', 8 + len(inner_sections)) + inner_sections
+    body = (
+        b'\xbf' + usb.cbor_text('metaData') + b'\xbf'
+        + usb.cbor_text('type') + usb.cbor_uint(18)
+        + usb.cbor_text('version') + usb.cbor_uint(1)
+        + usb.cbor_text('flags') + usb.cbor_uint(1)
+        + usb.cbor_text('name') + usb.cbor_bytes(usb.token_encode_name(name) + b'\0\0') + b'\xff'
+        + usb.cbor_text('version') + usb.cbor_uint(1)
+        + usb.cbor_text('size') + usb.cbor_uint(len(inner))
+        + usb.cbor_text('data') + usb.cbor_bytes(inner) + b'\xff'
+    )
+    return body + usb.evo_checksum(body).to_bytes(2, 'big')
+
 def _mpy_uint(n):
     groups = [n & 0x7f]
     n >>= 7
@@ -96,12 +112,16 @@ def build_mpy_data(data):
     return _MPY_DATA_PREFIX + _mpy_uint(len(data)) + bytes(data)
 
 
-def build_module_bytes(name, data):
+def build_module_bytes(name, data, module_type=15):
     mpy_bytes = build_mpy_data(data)
-    return wrap_type15(name, mpy_bytes, _usb())
+    if module_type == 15:
+        return wrap_type15(name, mpy_bytes, _usb())
+    if module_type == 18:
+        return wrap_type18(name, mpy_bytes, _usb())
+    raise ValueError(f"unsupported module container type {module_type}")
 
 
-def build_module(out_path, name, data):
-    wrapper = build_module_bytes(name, data)
+def build_module(out_path, name, data, module_type=15):
+    wrapper = build_module_bytes(name, data, module_type)
     pathlib.Path(out_path).write_bytes(wrapper)
     return len(build_mpy_data(data)), len(wrapper)

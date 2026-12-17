@@ -4,7 +4,7 @@
 
 rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine built-in apps, and includes tools for making your own.
 
-Supported firmware: OS 7.0.0.3996. OS 7.1 is not supported yet.
+Supported firmware: OS 7.0.0.3996, 7.1.0.4421, and 7.1.0.4404. Confirmed on real TI-84 Evo hardware with OS 7.0.0.3996 and 7.1.0.4421; OS 7.1.0.4404 is validated in the emulator.
 
 ## Install
 
@@ -43,6 +43,16 @@ python3 evoker/tools/build_all.py --apps snake,pong
 On Windows, use `py evoker\tools\build_all.py --apps snake,pong`. Leave out `--apps` to build every app in the manifest.
 
 To make your own app, see the [SDK guide](api/README.md) and `evoker/tools/new_app.py`.
+
+## Dump readable flash
+
+To dump the readable OS/app and platform flash regions over USB:
+
+```bash
+python3 installer/dump_flash.py --output-dir evo-flash-dump
+```
+
+Leave the calculator on the home grid. The tool captures overlapping chunks so the battery and cursor overlays cannot corrupt the dump, and writes the images plus a manifest.
 
 ## Recovery
 

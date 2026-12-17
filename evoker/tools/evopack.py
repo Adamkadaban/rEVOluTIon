@@ -21,10 +21,12 @@ if str(TOOLS) not in sys.path:
 
 import mkdev
 import mpypack
+import profiles
 
 ROOT = TOOLS.parents[1]
 PACKAGE_FORMAT = 1
 SUPPORTED_OS = "7.0.0.3996"
+SUPPORTED_OS_VERSIONS = profiles.SUPPORTED_OS_VERSIONS
 MAX_APPS = 16                       # built-in app offsets fit in the resident header
 CATALOG_CAPACITY = 32              # built-in + installable archive apps
 CHUNK_SIZE = 16000
@@ -73,7 +75,7 @@ HDR_APPS_START = 44
 HDR_APP_OFFSETS = 0x40
 META_SIZE = 0xC4
 DESC_SIZE = 0x20
-ROWS_SIZE = 0x100
+ROWS_SIZE = 0x120
 SAVE_SIZE = 0x410
 
 POST_INSTALL_OFF = 0xA20
@@ -131,8 +133,17 @@ def load_package(package_dir):
         raise ValueError("package manifest must be an object")
     if package.get("format") != PACKAGE_FORMAT:
         raise ValueError("unsupported installer package format")
-    if package.get("os") != SUPPORTED_OS:
-        raise ValueError(f"package targets OS {package.get('os')}, expected {SUPPORTED_OS}")
+    os_value = package.get("os")
+    if isinstance(os_value, str):
+        os_values = [os_value]
+    elif isinstance(os_value, list) and os_value and all(isinstance(v, str) for v in os_value):
+        os_values = os_value
+    else:
+        os_values = []
+    if not os_values or any(v not in SUPPORTED_OS_VERSIONS for v in os_values):
+        raise ValueError(
+            f"package targets unsupported OS {os_value!r}, expected one of {SUPPORTED_OS_VERSIONS}"
+        )
     for key in ("core", "alloc", "assets", "apps"):
         if key not in package:
             raise ValueError(f"package is missing {key}")
@@ -386,11 +397,12 @@ def make_alloc_payload(template, total_size):
     return bytes(b)
 
 
-def build_install_payload(package_dir, package, selected_ids):
+def build_install_payload(package_dir, package, selected_ids, os_version=SUPPORTED_OS):
+    module_type = profiles.module_type_for_os(os_version)
     resident = compose_resident(package_dir, package, selected_ids)
     alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
     chunks = mkdev.chunk_resident(resident, CHUNK_SIZE)
-    modules = [(name, mpypack.build_module_bytes(name, chunk)) for name, chunk in chunks]
+    modules = [(name, mpypack.build_module_bytes(name, chunk, module_type=module_type)) for name, chunk in chunks]
     source = mkdev.build_chunked_source(
         "evosetup", chunks, alloc,
         POST_INSTALL_OFF, INSTALL_HANDLE_OFF, INSTALL_MARK_OFF, ALLOC_RESULTS_OFF)

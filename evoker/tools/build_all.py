@@ -13,6 +13,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import evopack
+import profiles
 
 ALL_APPS = json.loads((ROOT / 'apps/apps.json').read_text())
 
@@ -144,40 +145,97 @@ def build_alloc_payload():
     out = ['    .syntax unified', '    .thumb', '    .text', '    .global _start', '_start:',
            '    push    {r3-r11, lr}',
            '    adr.w   r4, results',
-           '    movw    r1, #0x3FD4', '    movt    r1, #0x200A',
-           '    ldr     r0, [r1]',
-           '    movw    r1, #0x4B44', '    movt    r1, #0x0053',
-           '    cmp     r0, r1', '    beq     no_prev',
-           '    ldrh    r1, [r0, #0xE6]',
-           '    movw    r2, #0xE0D5', '    cmp     r1, r2', '    bne     no_prev',
-           '    movw    r1, #0x4194', '    movt    r1, #0x200A',
-           '    ldr     r2, [r1]', '    cbz     r2, no_prev',
-           '    ldr     r0, [r2, #0]',
-           '    movs    r1, #0xB7', '    cmp     r0, r1', '    bne     no_prev',
-           '    ldr     r0, [r2, #12]', '    bic     r0, r0, #1',
-           '    movw    r1, #0xE608', '    movt    r1, #0x200E',
-           '    cmp     r0, r1', '    blo     no_prev',
-           '    movw    r1, #0xDC00', '    movt    r1, #0x2017',
-           '    cmp     r0, r1', '    bhs     no_prev',
-           '    tst     r0, #3', '    bne     no_prev',
-           '    ldr     r1, [r2, #20]',
-           '    movw    r0, #0x4F43', '    movt    r0, #0x4556',
-           '    cmp     r1, r0', '    bne     no_prev',
-           '    ldr     r0, [r2, #24]', '    cbz     r0, no_prev',
-           '    movw    r2, #0x3BA4', '    movt    r2, #0x0044', '    orr     r2, r2, #1',
-           '    blx     r2',
-           'no_prev:',
-           '    movs    r0, #1',
+           '    bl      size_load',
+           '    b.w     alloc_main',
+           '    .org    0x84',
+           'size_load:',
            f'    movw    r1, #:lower16:{evopack.APPS_START}',
            f'    movt    r1, #:upper16:{evopack.APPS_START}',
-           '    movw    r3, #0x62D1', '    movt    r3, #0x0044', '    blx     r3',
-           '    str     r0, [r4, #0]', '    cbz     r0, si_fail',
-           '    movw    r3, #0x38E9', '    movt    r3, #0x0044', '    blx     r3',
+           '    bx      lr',
+           '    .org    0x100',
+           'results:',
+           '    .space  0x20',
+           '    .org    0x120',
+           'profiles:',
+           f'    .word   {len(profiles.PROFILES)}']
+    for prof in profiles.ordered_profiles():
+        words = [
+            prof["os_sig0"], prof["os_sig1"], prof["os_id_word"],
+            prof["row_source_cell"], prof["stock_row_table"],
+            prof["app_dir"], prof["free"], prof["alloc"], prof["resolve"],
+        ]
+        out.append('    .word   ' + ', '.join(f'0x{w:X}' for w in words))
+    out += [
+           '    .org    0x1C0',
+           'alloc_main:',
+           '    mov     r10, r1',
+           '    movw    r5, #0x0000',
+           '    movt    r5, #0x0038',
+           '    ldr     r6, [r5, #0x14]',
+           '    ldr     r7, [r5, #0x18]',
+           '    movw    r11, #0x0000',
+           '    movt    r11, #0x0052',
+           '    ldr.w   r11, [r11]',
+           '    adr.w   r5, profiles',
+           '    ldr     r8, [r5], #4',
+           'sp_loop:',
+           '    cmp     r8, #0',
+           '    beq     ap_fail',
+           '    ldr     r0, [r5]',
+           '    cmp     r0, r6',
+           '    bne     sp_next',
+           '    ldr     r0, [r5, #4]',
+           '    cmp     r0, r7',
+           '    bne     sp_next',
+           '    ldr     r0, [r5, #8]',
+           '    cmp     r0, r11',
+           '    beq     sp_found',
+           'sp_next:',
+           '    adds    r5, r5, #36',
+           '    subs    r8, r8, #1',
+           '    b       sp_loop',
+           'ap_fail:',
+           '    movs    r0, #1',
+           '    pop     {r3-r11, pc}',
+           'sp_found:',
+           '    ldr     r1, [r5, #12]',
+           '    ldr     r0, [r1]',
+           '    ldr     r2, [r5, #16]',
+           '    cmp     r0, r2',
+           '    beq     no_prev',
+           '    ldrh    r1, [r0, #0xE6]',
+           '    movw    r2, #0xE0D5',
+           '    cmp     r1, r2',
+           '    bne     no_prev',
+           '    ldr     r1, [r5, #20]',
+           '    ldr     r2, [r1]',
+           '    cbz     r2, no_prev',
+           '    ldr     r0, [r2, #0]',
+           '    movs    r1, #0xB7',
+           '    cmp     r0, r1',
+           '    bne     no_prev',
+           '    ldr     r1, [r2, #20]',
+           '    movw    r0, #0x4F43',
+           '    movt    r0, #0x4556',
+           '    cmp     r1, r0',
+           '    bne     no_prev',
+           '    ldr     r0, [r2, #24]',
+           '    cbz     r0, no_prev',
+           '    ldr     r3, [r5, #24]',
+           '    blx     r3',
+           'no_prev:',
+           '    movs    r0, #1',
+           '    mov     r1, r10',
+           '    ldr     r3, [r5, #28]',
+           '    blx     r3',
+           '    str     r0, [r4, #0]',
+           '    cbz     r0, si_fail',
+           '    ldr     r3, [r5, #32]',
+           '    blx     r3',
            '    str     r0, [r4, #4]',
            'si_fail:',
-           '    movs    r0, #1', '    pop     {r3-r11, pc}',
-           '    .p2align 2',
-           '    .org    0x100', 'results:', '    .space  0x20']
+           '    movs    r0, #1',
+           '    pop     {r3-r11, pc}']
     src = BUILD / 'alloc_payload.S'
     src.write_text('\n'.join(out) + '\n')
     run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb', '-c', str(src),
@@ -202,6 +260,8 @@ def build_core(launcher_size):
     lines.append(f'    .org 0x{evopack.DYNAMIC_OFF:X}')
     lines.append('    .p2align 2')
     lines.append((RUNTIME / 'dynamic.S').read_text())
+    lines.append('    .org 0x2240')
+    lines.append((RUNTIME / 'resolver.S').read_text())
     lines.append(f'    .org 0x{evopack.HEADER_OFF:X}')
     lines.append('resident_header:')
     lines.append(f'    .space 0x{evopack.HEADER_SIZE:X}')
@@ -219,6 +279,10 @@ def build_core(launcher_size):
     lines.append((RUNTIME / 'key_down.S').read_text())
     lines.append(f'    .org 0x{evopack.SAVE_PS_OFF:X}')
     lines.append((RUNTIME / 'save_ps.S').read_text())
+    lines.append('    .org 0x7020')
+    lines.append('fw_profiles_data:')
+    lines.append('    .incbin "evoker/build/fw_profiles.bin"')
+    (BUILD / 'fw_profiles.bin').write_bytes(profiles.profile_bytes())
     resident_s = BUILD / 'resident_core.S'
     resident_s.write_text('\n'.join(lines) + '\n')
     run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb', '-c', str(resident_s),
@@ -239,6 +303,8 @@ def build_core(launcher_size):
         'app_catalog': evopack.CATALOG_OFF,
         'post_install': evopack.POST_INSTALL_OFF,
         'dynamic_scan': evopack.DYNAMIC_OFF,
+        'fw_resolve': 0x2240,
+        'fw_slots': 0x23F0,
         'api_checkpoint': evopack.PERSIST_API_CHECKPOINT_OFF,
         'app_ptrs': evopack.APP_PTRS_OFF,
         'api_key_down': evopack.KEY_DOWN_OFF,
@@ -329,7 +395,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
 
     package = {
         'format': evopack.PACKAGE_FORMAT,
-        'os': evopack.SUPPORTED_OS,
+        'os': list(evopack.SUPPORTED_OS_VERSIONS),
         'core': file_entry('core.bin', core),
         'alloc': file_entry('alloc_payload.bin', alloc),
         'assets': assets,

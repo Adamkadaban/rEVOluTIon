@@ -11,54 +11,65 @@ persist_state:
 @ Install a private title table copy so row text ID 0x55D renders "EVOKER"
 @ without modifying the shared stock locale table in flash.
 @ ---------------------------------------------------------------------------
-@ Release 7.1: match one of the seven base pointers in the ROM selector.
-@ Do not accept an interior pointer (even an aligned one) as a bank.
-    .macro pit_find_bank candidate, cursor, left, tmp, found
-    movw    \cursor, #0x9610
-    movt    \cursor, #0x0050
-    movs    \left, #7
-1:
-    ldr     \tmp, [\cursor], #4
-    cmp     \candidate, \tmp
-    beq     \found
-    subs    \left, \left, #1
-    bne     1b
-    .endm
+@ Find one of the seven base pointers in the ROM locale selector.
+@ r0 = candidate -> r0 = candidate if found, else 0. Preserves r1.
+persist_find_bank:
+    push    {r4-r6, lr}
+    mov     r4, r0
+    movs     r12, #21              @ FW_IDX_LOCALE_SEL
+    bl      fw_get_slot
+    movs    r5, #7
+pfb_loop:
+    ldr     r6, [r0], #4
+    cmp     r4, r6
+    beq     pfb_found
+    subs    r5, r5, #1
+    bne     pfb_loop
+    movs    r4, #0
+pfb_found:
+    mov     r0, r4
+    pop     {r4-r6, pc}
 
 persist_install_title:
-    push    {r4-r7}
-    movw    r5, #0x4B78
-    movt    r5, #0x200A
-    ldr     r4, [r5]                @ active locale table pointer
+    push    {r3-r7, lr}
+    movs     r12, #20              @ FW_IDX_LOCALE_PTR
+    bl      fw_get_slot
+    mov     r5, r0                @ locale pointer cell
+    ldr     r4, [r5]              @ active locale table pointer
     adr.w   r6, persist_title_table
     cmp     r4, r6
     bne     pit_check_src
     adr.w   r7, persist_state
     ldr     r4, [r7]
 pit_check_src:
-    pit_find_bank r4, r0, r1, r2, pit_have_src
-    movw    r4, #0xF4E4
-    movt    r4, #0x004F             @ English stock locale bank
-pit_have_src:
+    mov     r0, r4
+    bl      persist_find_bank
+    cbnz    r0, pit_got_src
+    movs     r12, #22              @ FW_IDX_LOCALE_EN
+    bl      fw_get_slot           @ English stock locale bank
+pit_got_src:
+    mov     r4, r0
     adr.w   r7, persist_state
-    str     r4, [r7]                @ remember original table pointer
+    str     r4, [r7]              @ remember original table pointer
+    adr.w   r6, persist_title_table
     mov     r0, r4
     mov     r1, r6
-    movw    r6, #(0xD6C / 4)        @ four pointers per transfer, no tail
+    movs     r12, #31              @ FW_IDX_LOCALE_BYTES
+    bl      fw_get_slot
+    lsrs    r6, r0, #2            @ word count; both stock banks are word-aligned
+    mov     r0, r4
 pit_copy:
-    ldmia   r0!, {r2-r4, r7}
-    stmia   r1!, {r2-r4, r7}
+    ldr     r2, [r0], #4
+    str     r2, [r1], #4
     subs    r6, r6, #1
     bne     pit_copy
     adr.w   r6, persist_title_table
     adr.w   r0, pi_title
-    movw    r1, #0x1574             @ 0x55D * 4
+    movw    r1, #0x1574           @ 0x55D * 4
     add     r1, r6, r1
     str     r0, [r1]
     str     r6, [r5]
-pit_done:
-    pop     {r4-r7}
-    bx      lr
+    pop.w   {r3-r7, pc}
 
 @ Archive/directory helpers below operate on class 0x11 (Python AppVar, USB
 @ type=15) using 16-bit LE name tokens: A..Z = 0xE800..0xE819, '2' = 0xE403.
@@ -68,19 +79,13 @@ persist_remove_archive:
     mov     r4, r0
     mov     r5, r1
     mov     r6, r2
-    movw    r12, #0xA184
-    movt    r12, #0x0015
-    orr     r12, r12, #1
-    blx     r12                     @ 0x15A184(class, namePtr, nameBytes): archive lookup
+    bl      fw_call_archive_lookup
     cbz     r0, pra_done
     mov     r0, r4
     mov     r1, r5
     mov     r2, r6
     movs    r3, #0                  @ retire only; no immediate reclaim
-    movw    r12, #0x3F8C
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ 0x103F8C(class, namePtr, nameBytes, reclaim): retire footer
+    bl      fw_call_archive_retire
 pra_done:
     pop     {r3-r7, pc}
 
@@ -94,6 +99,9 @@ persist_remove_archive_all:
     strh    r0, [sp, #2]
     movw    r0, #0xE80E             @ O
     strh    r0, [sp, #4]
+    movs     r12, #34              @ FW_IDX_MODULE_CLASS
+    bl      fw_get_slot
+    mov     r5, r0                @ module class (0x11 on 7.0, 0x12 on 7.1)
     movs    r4, #0
 pram_loop:
     movw    r0, #0xE800
@@ -102,10 +110,25 @@ pram_loop:
     movs    r0, #0x11
     mov     r1, sp
     movs    r2, #8
-    bl      persist_remove_archive  @ evoa .. evoz
+    bl      persist_remove_archive  @ evoa .. evoz, legacy class
     adds    r4, r4, #1
     cmp     r4, #26
     blo     pram_loop
+    cmp     r5, #0x11
+    beq     pram_mods_done
+    movs    r4, #0
+pram_mod_loop:
+    movw    r0, #0xE800
+    add     r0, r0, r4
+    strh    r0, [sp, #6]
+    mov     r0, r5
+    mov     r1, sp
+    movs    r2, #8
+    bl      persist_remove_archive  @ evoa .. evoz, build module class
+    adds    r4, r4, #1
+    cmp     r4, #26
+    blo     pram_mod_loop
+pram_mods_done:
     @ evpa..evpp: archive-installed EVOKER apps
     movw    r0, #0xE804
     strh    r0, [sp, #0]
@@ -136,45 +159,37 @@ pram2_loop:
     add     sp, sp, #16
     pop     {r3-r7, pc}
 
-@ Copy one RAM class-0x11 variable into a raw archive record.
-@ r0 = zero-terminated token name, r1 = name byte length.
+@ Copy one RAM variable into a raw archive record.
+@ r0 = zero-terminated token name, r1 = name byte length, r2 = class.
 persist_copy_ram_to_archive:
-    push    {r3-r7, lr}
+    push    {r4-r8, lr}
     sub     sp, sp, #16
     mov     r4, r0
     mov     r5, r1
+    mov     r8, r2
     mov     r0, r4
-    movs    r1, #0x11
-    movw    r12, #0xBD3C
-    movt    r12, #0x0044
-    orr     r12, r12, #1
-    blx     r12                     @ 0x44BD3C(nameZ, 0x11): var handle lookup
+    mov     r1, r8
+    bl      fw_call_var_lookup       @ var handle lookup
     cmp     r0, #0
     beq.w   pcra_done
     mov     r6, r0
     mov     r0, r6
-    movw    r12, #0x1E3C
-    movt    r12, #0x0044
-    orr     r12, r12, #1
-    blx     r12                     @ 0x441E3C(handle): status byte ptr (bit 0 = archived)
+    bl      fw_call_var_status       @ status byte ptr (bit 0 = archived)
     ldrb    r0, [r0]
     tst     r0, #1
     bne.w   pcra_done               @ already archived
     mov     r0, r6
-    movw    r12, #0xFA08
-    movt    r12, #0x0043
-    orr     r12, r12, #1
-    blx     r12                     @ 0x43FA08(handle): borrowed inner object ptr ([+4] = total len)
+    bl      fw_call_var_value        @ borrowed inner object ptr ([+4] = total len)
     cmp     r0, #0
     beq.w   pcra_done
     mov     r7, r0
     ldr     r0, [r7, #4]            @ AppVar total length
     str     r0, [sp, #12]           @ L
-    movs    r0, #0x11
+    mov     r0, r8
     mov     r1, r4
     mov     r2, r5
     bl      persist_remove_archive  @ retire any stale active copy
-    movs    r0, #0x11
+    mov     r0, r8
     mov     r1, r4
     mov     r2, r5
     ldr     r3, [sp, #12]
@@ -184,36 +199,28 @@ persist_copy_ram_to_archive:
     str     r6, [sp, #4]            @ allow GC if needed
     movs    r6, #0
     str     r6, [sp, #8]
-    movw    r12, #0x39A4
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ 0x1039A4(class, name, len, innerLen, P, gc, info): create record
-    movs    r0, #0x11
+    bl      fw_call_archive_create
+    adr.w   r6, archive_prefix
+    strb    r8, [r6, #5]            @ class byte in the 8-byte prefix
+    mov     r0, r8
     mov     r1, r4
     mov     r2, r5
     movs    r3, #0
-    adr.w   r6, archive_prefix
     str     r6, [sp, #0]
     movs    r6, #8
     str     r6, [sp, #4]
-    movw    r12, #0x4050
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ 0x104050(class, name, len, off, src, n): write 8-byte prefix
-    movs    r0, #0x11
+    bl      fw_call_archive_write    @ write 8-byte prefix
+    mov     r0, r8
     mov     r1, r4
     mov     r2, r5
     movs    r3, #8
     str     r7, [sp, #0]
     ldr     r6, [sp, #12]
     str     r6, [sp, #4]
-    movw    r12, #0x4050
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ 0x104050: write inner object body
+    bl      fw_call_archive_write    @ write inner object body
 pcra_done:
     add     sp, sp, #16
-    pop     {r3-r7, pc}
+    pop     {r4-r8, pc}
     .p2align 2
 @ 8-byte archive record header prefix for class-0x11 (Python AppVar) records.
 archive_prefix:
@@ -226,6 +233,9 @@ archive_prefix:
 persist_rearchive_ram:
     push    {r3-r7, lr}
     sub     sp, sp, #16
+    movs     r12, #34              @ FW_IDX_MODULE_CLASS
+    bl      fw_get_slot
+    mov     r5, r0                @ module class
     movw    r0, #0xE804             @ E
     strh    r0, [sp, #0]
     movw    r0, #0xE815             @ V
@@ -241,12 +251,14 @@ prr_loop:
     strh    r0, [sp, #8]
     mov     r0, sp
     movs    r1, #8
+    mov     r2, r5
     bl      persist_copy_ram_to_archive
     adds    r4, r4, #1
     cmp     r4, #26
     blo     prr_loop
     adr.w   r0, evosetup_tokens
     movs    r1, #16
+    movs    r2, #0x11
     bl      persist_copy_ram_to_archive
     add     sp, sp, #16
     pop     {r3-r7, pc}
@@ -272,10 +284,7 @@ persist_recreate_py2ram:
     str     r5, [sp, #4]            @ allow GC if needed
     movs    r5, #0
     str     r5, [sp, #8]            @ no info output
-    movw    r12, #0x39A4
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ create record
+    bl      fw_call_archive_create   @ create record
     @ Write the 8-byte archive prefix.
     movs    r0, #0x11
     adr.w   r1, py2ram_tokens
@@ -285,10 +294,7 @@ persist_recreate_py2ram:
     str     r5, [sp, #0]
     movs    r5, #8
     str     r5, [sp, #4]
-    movw    r12, #0x4050
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ write prefix
+    bl      fw_call_archive_write    @ write prefix
     @ Write inner Python AppVar body.
     movs    r0, #0x11
     adr.w   r1, py2ram_tokens
@@ -300,28 +306,23 @@ persist_recreate_py2ram:
     adr.w   r5, py2ram_inner_len
     ldr     r5, [r5]
     str     r5, [sp, #4]
-    movw    r12, #0x4050
-    movt    r12, #0x0010
-    orr     r12, r12, #1
-    blx     r12                     @ write inner body
+    bl      fw_call_archive_write    @ write inner body
     add     sp, sp, #16
     pop     {r3-r7, pc}
 
 @ Delete one variable by token name/class through the OS directory helper.
 @ r0 = zero-terminated token name, r1 = class. Missing entries return quietly.
 persist_delete_var:
-    push    {r4, lr}
     movs    r2, #1
-    movw    r12, #0xF46C
-    movt    r12, #0x003B
-    orr     r12, r12, #1
-    blx     r12                     @ 0x3BF46C(name, class, force=1)
-    pop     {r4, pc}
+    b       fw_call_var_delete
 
 @ Remove EVOSETUP, EVOA..EVOZ, and PY2RAM from RAM and the directory.
 persist_delete_ram_vars:
     push    {r3-r7, lr}
     sub     sp, sp, #16
+    movs     r12, #34              @ FW_IDX_MODULE_CLASS
+    bl      fw_get_slot
+    mov     r5, r0                @ module class
     movw    r0, #0xE804             @ E
     strh    r0, [sp, #0]
     movw    r0, #0xE815             @ V
@@ -336,11 +337,25 @@ pdrv_loop:
     movs    r0, #0
     strh    r0, [sp, #8]
     mov     r0, sp
-    movs    r1, #0x11
+    mov     r1, r5
     bl      persist_delete_var
     adds    r4, r4, #1
     cmp     r4, #26
     blo     pdrv_loop
+    cmp     r5, #0x11
+    beq     pdrv_mods_done
+    movs    r4, #0
+pdrv_legacy_loop:
+    movw    r0, #0xE800
+    add     r0, r0, r4
+    strh    r0, [sp, #6]
+    mov     r0, sp
+    movs    r1, #0x11
+    bl      persist_delete_var
+    adds    r4, r4, #1
+    cmp     r4, #26
+    blo     pdrv_legacy_loop
+pdrv_mods_done:
     adr.w   r0, evosetup_tokens
     movs    r1, #0x11
     bl      persist_delete_var
@@ -358,45 +373,48 @@ persist_uninstall:
     movt    r0, #0x14EF
     movw    r1, #0xC20C
     movt    r1, #0x3108
-    movw    r4, #0x1565             @ PS_REMOVE (0x161564 | 1) legacy UID 0x3108C20C_14EF0001
-    movt    r4, #0x0016
-    blx     r4
+    bl      fw_call_ps_remove        @ legacy UID 0x3108C20C_14EF0001
     bl      save_ps_remove_all
     bl      persist_delete_ram_vars
     bl      persist_remove_archive_all
     @ Defensive reset of board service table pointer (clears any legacy hook).
-    movw    r0, #0x85BC
-    movt    r0, #0x0017
-    movw    r1, #0xB100
-    movt    r1, #0x2009
-    str     r0, [r1]
+    movs     r12, #28              @ FW_IDX_STOCK_BOARD
+    bl      fw_get_slot
+    mov     r3, r0
+    movs     r12, #19              @ FW_IDX_BOARD_CELL
+    bl      fw_get_slot
+    str     r3, [r0]
     @ Stock Quick Access row source and empty app-directory slot 0.
-    movw    r0, #0x4B44
-    movt    r0, #0x0053
-    movw    r1, #0x3FD4
-    movt    r1, #0x200A
-    str     r0, [r1]
-    movs    r0, #0
-    movw    r1, #0x4194
-    movt    r1, #0x200A
-    str     r0, [r1]
-    movw    r1, #0x40CA
-    movt    r1, #0x200A
-    strb    r0, [r1]
+    movs     r12, #24              @ FW_IDX_STOCK_ROWS
+    bl      fw_get_slot
+    mov     r3, r0
+    movs     r12, #23              @ FW_IDX_ROW_SOURCE
+    bl      fw_get_slot
+    str     r3, [r0]
+    movs     r12, #26              @ FW_IDX_APP_DIR
+    bl      fw_get_slot
+    movs    r1, #0
+    str     r1, [r0]
+    movs     r12, #25              @ FW_IDX_REBUILD_FLAG
+    bl      fw_get_slot
+    movs    r1, #0
+    strb    r1, [r0]
 pu_restore_title:
-    movw    r1, #0x4B78
-    movt    r1, #0x200A
-    ldr     r0, [r1]
+    movs     r12, #20              @ FW_IDX_LOCALE_PTR
+    bl      fw_get_slot
+    mov     r4, r0                @ locale pointer cell
+    ldr     r0, [r4]
     adr.w   r2, persist_title_table
     cmp     r0, r2
     bne     pu_done
     adr.w   r2, persist_state
     ldr     r0, [r2]
-    pit_find_bank r0, r2, r3, r4, pu_store_title
-    movw    r0, #0xF4E4
-    movt    r0, #0x004F
+    bl      persist_find_bank
+    cbnz    r0, pu_store_title
+    movs     r12, #22              @ FW_IDX_LOCALE_EN
+    bl      fw_get_slot
 pu_store_title:
-    str     r0, [r1]
+    str     r0, [r4]
 pu_done:
     pop     {r4, pc}
 
@@ -440,4 +458,4 @@ py2ram_body:
     .byte 0x00
     .p2align 2
 persist_title_table:
-    .space  0x35B0
+    .space  0x3868
