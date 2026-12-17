@@ -1,0 +1,83 @@
+name: Build rEVOluTIon
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install ARM toolchain and LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf lld llvm
+          arm-linux-gnueabihf-gcc --version | head -1
+          ld.lld --version
+          llvm-objcopy --version | head -1
+          llvm-objdump --version | head -1
+          llvm-nm --version | head -1
+      - name: Run tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Build all apps
+        run: python3 evoker/tools/build_all.py
+      - name: Create installer ZIP
+        run: |
+          echo "ZIP_NAME=rEVOluTIon-${GITHUB_REF_NAME}.zip" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import zipfile
+
+          root = pathlib.Path(".")
+          out = pathlib.Path("dist") / os.environ["ZIP_NAME"]
+          out.parent.mkdir(exist_ok=True)
+          include = [
+              "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
+              "installer", "evoker", "api", "apps", "jailbreak",
+          ]
+          skip_parts = {".git", "build", "__pycache__"}
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+              for item in include:
+                  path = root / item
+                  if not path.exists():
+                      raise SystemExit(f"missing release file: {item}")
+                  files = [path] if path.is_file() else sorted(path.rglob("*"))
+                  for file in files:
+                      if not file.is_file():
+                          continue
+                      if any(part in skip_parts for part in file.parts) or file.suffix == ".pyc":
+                          continue
+                      archive.write(file, f"rEVOluTIon/{file.as_posix()}")
+          print(out)
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rEVOluTIon-installer
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rEVOluTIon-installer
+          path: dist
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
