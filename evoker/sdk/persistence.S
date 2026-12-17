@@ -71,8 +71,9 @@ pit_copy:
     str     r6, [r5]
     pop.w   {r3-r7, pc}
 
-@ Archive/directory helpers below operate on class 0x11 (Python AppVar, USB
-@ type=15) using 16-bit LE name tokens: A..Z = 0xE800..0xE819, '2' = 0xE403.
+@ Archive/directory helpers below operate on the profile's module class
+@ (0x11 on 7.0, 0x12 on 7.1) using 16-bit LE name tokens:
+@ A..Z = 0xE800..0xE819, '2' = 0xE403.
 @ Remove one archive record by name/class. r0=class, r1=namePtr, r2=nameBytes.
 persist_remove_archive:
     push    {r3-r7, lr}
@@ -222,7 +223,8 @@ pcra_done:
     add     sp, sp, #16
     pop     {r4-r8, pc}
     .p2align 2
-@ 8-byte archive record header prefix for class-0x11 (Python AppVar) records.
+@ 8-byte archive record header prefix template for Python AppVar records;
+@ byte 5 (class) is patched dynamically to the profile's module class.
 archive_prefix:
     .byte   0x01, 0x00, 0x00, 0x00, 0x01, 0x11, 0x00, 0x00
     .p2align 2

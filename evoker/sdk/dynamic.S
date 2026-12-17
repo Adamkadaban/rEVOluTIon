@@ -4,7 +4,7 @@
 @ Keep these in sync with runtime.S and evoker/tools/evopack.py.
 .equ CATALOG_CAPACITY, 32
 .equ DYN_SLOT_COUNT, 16
-.equ DYN_CODE_MAX, 0x4000
+.equ DYN_CODE_MAX, 0x2000
 .equ APP_HEADER_SIZE, 0x54
 .equ APP_CAT_OFF, 12
 .equ DYNAMIC_OFF, 0x2000

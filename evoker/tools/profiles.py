@@ -93,6 +93,8 @@ PROFILES = {
         stock_row_table=0x550964, stock_board_table=0x182024,
         **COMMON_71,
     ),
+    # French 7.1 build: USB still reports pkg-version 7.1.0.4421, so the
+    # resident selects this profile by its distinct OS signature word.
     "7.1.0.4421-fr": _p(
         os_sig0=0x107, os_sig1=0x1145, os_id_word=0x0056F989,
         alloc=0x451CB9, resolve=0x44EE61, free=0x44F8F9,

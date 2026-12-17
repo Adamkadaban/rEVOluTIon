@@ -7,6 +7,9 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
   `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
   persistence, installable archive apps, Protected Storage save slots, and
   held-key checks.
+- `sdk/resolver.S`: firmware profile selection and OS/board call trampolines.
+- `tools/profiles.py`: per-firmware binding profiles shared by the resident
+  and installer tooling.
 - `proto/icon_n.bin`, `proto/icon_s.bin`: normal and selected home tile icons.
 - `tools/build_all.py`: builds the launcher, selected apps, resident core,
   and installer package into `jailbreak/`.

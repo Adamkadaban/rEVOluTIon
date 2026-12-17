@@ -81,6 +81,24 @@ class ComposeTests(unittest.TestCase):
         package = evopack.load_package(self.root)
         self.assertEqual([a["id"] for a in package["apps"]], ["alpha", "beta", "gamma"])
 
+    def test_archive_apps_partition_and_validation(self):
+        package = dict(self.package)
+        package["archive_apps"] = ["gamma"]
+        (self.root / "package.json").write_text(json.dumps(package))
+        loaded = evopack.load_package(self.root)
+        self.assertEqual(evopack.partition_apps(loaded, ["alpha", "beta", "gamma"]),
+                         (["alpha", "beta"], ["gamma"]))
+        self.assertEqual(evopack.partition_apps(loaded, ["gamma"]), (["gamma"], []))
+        resident, _, _ = evopack.build_install_payload(self.root, loaded, ["alpha", "beta", "gamma"])
+        gamma_blob = (self.root / "apps/gamma.bin").read_bytes()
+        self.assertNotIn(gamma_blob, resident)
+        for bad in (["nope"], ["gamma", "gamma"], "gamma"):
+            bad_package = dict(package)
+            bad_package["archive_apps"] = bad
+            (self.root / "package.json").write_text(json.dumps(bad_package))
+            with self.assertRaises(ValueError):
+                evopack.load_package(self.root)
+
     def test_subset_composition_and_order(self):
         for selected in (["alpha"], ["gamma", "alpha"], ["alpha", "beta", "gamma"]):
             with self.subTest(selected=selected):

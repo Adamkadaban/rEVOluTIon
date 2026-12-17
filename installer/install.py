@@ -499,8 +499,10 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
     script_name = "evosetup"
     target_os = DEVICE_OS or SUPPORTED_OS
     try:
+        selected_ids = [a["id"] for a in selected]
+        resident_ids, archive_ids = evopack.partition_apps(package, selected_ids)
         resident, modules, source = evopack.build_install_payload(
-            JAILBREAK, package, [a["id"] for a in selected],
+            JAILBREAK, package, resident_ids,
             os_version=target_os,
         )
         module_type = evopack.profiles.module_type_for_os(target_os)
@@ -535,7 +537,18 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
             PY2RAM_TOKENS,
             _source_container("PY2RAM", py2ram_source, PY2RAM_TOKENS),
         )
-        ui.done(f"Stored EVOKER and {len(modules)} data module(s) in archive")
+        managed_archive = list(package.get("archive_apps", []))
+        for idx in range(len(managed_archive)):
+            delete_archive_name(_name_tokens(evopack.APP_SLOTS[idx]))
+        for app_id in archive_ids:
+            app = next(a for a in package["apps"] if a["id"] == app_id)
+            slot = evopack.APP_SLOTS[managed_archive.index(app_id)]
+            install_app(
+                str(JAILBREAK / app["file"]), app["title"], app["desc"],
+                app.get("icon"), slot, ui,
+            )
+        ui.done(f"Stored EVOKER, {len(modules)} data module(s), and "
+                f"{len(archive_ids)} archive app(s)")
 
         ui.ask(
             "On the calculator, open PRGM > 2: Python App, select EVOSETUP, "

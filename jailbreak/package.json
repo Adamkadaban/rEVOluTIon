@@ -7,13 +7,13 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "4fa70f20497ab1bae4ec2179d8595a0ada3b7013b6affb1b543dd47c515ecc83",
+    "sha256": "913b46ef8ab54b6fe29c97afc6003b3a15b2642dafbc5435313b4a1f99f54e03",
     "size": 29312
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "736aa2961146f170e8e1895d1d13d79a84417835ee385c7d4ca9e8a510bdec2b",
-    "size": 602
+    "sha256": "e405eb8d211513e3cea2c7bb16e0f812329a2274386a0603f540d11733238b0b",
+    "size": 620
   },
   "assets": {
     "icon_n": {
@@ -111,5 +111,12 @@
       "sha256": "ec1769bd9663df51a948f6cac92a40ce7da1034ec2e29fb0259683f7d383c0cb",
       "size": 6360
     }
+  ],
+  "archive_apps": [
+    "blocks",
+    "chess",
+    "gameoflife",
+    "mines",
+    "snake"
   ]
 }

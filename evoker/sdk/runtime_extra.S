@@ -625,7 +625,7 @@ pi_apps_done:
     movs    r0, #1
     pop.w   {r3-r11, pc}
 pi_fail:
-    movs    r0, #0
+    movs    r0, #1
     pop.w   {r3-r11, pc}
 
     .p2align 2

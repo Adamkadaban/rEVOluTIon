@@ -163,14 +163,20 @@ def build_alloc_payload():
             prof["os_sig0"], prof["os_sig1"], prof["os_id_word"],
             prof["row_source_cell"], prof["stock_row_table"],
             prof["app_dir"], prof["free"], prof["alloc"], prof["resolve"],
+            prof["stock_row_count"] * 16 + 6,
         ]
         out.append('    .word   ' + ', '.join(f'0x{w:X}' for w in words))
     out += [
-           '    .org    0x1C0',
+           '    .p2align 2',
            'alloc_main:',
            '    mov     r10, r1',
            '    movw    r5, #0x0000',
            '    movt    r5, #0x0038',
+           '    ldr     r0, [r5]',
+           '    movw    r1, #0xB83D',
+           '    movt    r1, #0x96F3',
+           '    cmp     r0, r1',
+           '    bne     ap_fail',
            '    ldr     r6, [r5, #0x14]',
            '    ldr     r7, [r5, #0x18]',
            '    movw    r11, #0x0000',
@@ -191,7 +197,7 @@ def build_alloc_payload():
            '    cmp     r0, r11',
            '    beq     sp_found',
            'sp_next:',
-           '    adds    r5, r5, #36',
+           '    adds    r5, r5, #40',
            '    subs    r8, r8, #1',
            '    b       sp_loop',
            'ap_fail:',
@@ -203,7 +209,8 @@ def build_alloc_payload():
            '    ldr     r2, [r5, #16]',
            '    cmp     r0, r2',
            '    beq     no_prev',
-           '    ldrh    r1, [r0, #0xE6]',
+           '    ldr     r3, [r5, #36]',
+           '    ldrh    r1, [r0, r3]',
            '    movw    r2, #0xE0D5',
            '    cmp     r1, r2',
            '    bne     no_prev',
@@ -375,6 +382,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         entry.pop('size', None)
 
     app_entries = []
+    built_sizes = {}
     for app in selected:
         name = app['name']
         src_path = ROOT / 'apps' / name / f'{name}.c'
@@ -385,6 +393,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         data = bin_path.read_bytes()
         rel = f'apps/{name}.bin'
         (out / rel).write_bytes(data)
+        built_sizes[name] = len(data)
         app_entries.append({
             'id': name,
             'title': app['title'],
@@ -393,6 +402,17 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
             **file_entry(rel, data),
         })
 
+    # Keep the resident image small enough that Python's startup heap still fits.
+    # Move up to five largest selected apps to archive dynamic slots, always
+    # leaving at least one built-in app resident.
+    archive_count = min(5, max(0, len(app_entries) - 1))
+    archive_ids = {
+        entry['id'] for entry in sorted(
+            app_entries, key=lambda e: (-built_sizes[e['id']], e['id'])
+        )[:archive_count]
+    }
+    archive_order = [entry['id'] for entry in app_entries if entry['id'] in archive_ids]
+
     package = {
         'format': evopack.PACKAGE_FORMAT,
         'os': list(evopack.SUPPORTED_OS_VERSIONS),
@@ -400,6 +420,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         'alloc': file_entry('alloc_payload.bin', alloc),
         'assets': assets,
         'apps': app_entries,
+        'archive_apps': archive_order,
     }
     # Keep the package manifest compact and deterministic.
     (out / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
@@ -408,7 +429,9 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
     package = evopack.load_package(out)
     ids = [a['id'] for a in package['apps']]
     resident, _, _ = evopack.build_install_payload(out, package, ids)
-    print('package:', len(app_entries), 'apps, resident', f'{len(resident):#x}', 'bytes')
+    resident_ids, archive_ids = evopack.partition_apps(package, ids)
+    print('package:', len(app_entries), 'apps,', len(archive_ids), 'archive,',
+          'resident', f'{len(resident):#x}', 'bytes')
     return package
 
 

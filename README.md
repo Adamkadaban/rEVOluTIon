@@ -2,7 +2,7 @@
 
 <img src="./web/images/rEVOluTIon.gif" width="480" alt="The rEVOluTIon logo on a glowing red and amber segmented LED display. Punched tape scrolls behind EVO and TI, showing the ARM Thumb instructions 2041, 2152, and 224D. A decimal point blinks 'ARM' in Morse code.">
 
-rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine built-in apps, and includes tools for making your own.
+rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine apps, and includes tools for making your own.
 
 Supported firmware: OS 7.0.0.3996, 7.1.0.4421, and 7.1.0.4404. Confirmed on real TI-84 Evo hardware with OS 7.0.0.3996 and 7.1.0.4421; OS 7.1.0.4404 is validated in the emulator.
 

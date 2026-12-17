@@ -148,9 +148,9 @@ fw_get_slot:
 .macro FW_BOARD_CALL name, slotoffset
 \name:
     adr.w   r12, fw_slots
-    ldr.w   r1, [r12, #FW_OFF_BOARD_CELL]
-    ldr.w   r1, [r1]
-    ldr.w   r12, [r1, #\slotoffset]
+    ldr.w   r12, [r12, #FW_OFF_BOARD_CELL]
+    ldr.w   r12, [r12]
+    ldr.w   r12, [r12, #\slotoffset]
     bx      r12
 .endm
 

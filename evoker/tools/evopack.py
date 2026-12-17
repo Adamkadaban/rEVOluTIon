@@ -30,7 +30,7 @@ SUPPORTED_OS_VERSIONS = profiles.SUPPORTED_OS_VERSIONS
 MAX_APPS = 16                       # built-in app offsets fit in the resident header
 CATALOG_CAPACITY = 32              # built-in + installable archive apps
 CHUNK_SIZE = 16000
-DYN_CODE_MAX = 0x4000              # trailing resident scratch buffer for one archive app
+DYN_CODE_MAX = 0x2000              # trailing resident scratch buffer for one archive app
 APP_SLOTS = tuple(f"evp{chr(ord('a') + i)}" for i in range(16))
 APP_MAGIC = b"EVAP"                # installed archive app payload magic
 APP_VERSION = 1
@@ -174,6 +174,15 @@ def load_package(package_dir):
         if app["id"] in seen:
             raise ValueError(f"duplicate app id in package: {app['id']}")
         seen.add(app["id"])
+    archive_apps = package.get("archive_apps", [])
+    if not isinstance(archive_apps, list) or any(not isinstance(a, str) or not a for a in archive_apps):
+        raise ValueError("package archive_apps must be a list of app ids")
+    if len(set(archive_apps)) != len(archive_apps):
+        raise ValueError("duplicate app id in package archive_apps")
+    if not set(archive_apps) <= seen:
+        raise ValueError("package archive_apps contains an unknown app id")
+    if len(archive_apps) > len(APP_SLOTS):
+        raise ValueError(f"package has too many archive apps (max {len(APP_SLOTS)})")
 
     core = _read_verified(package_dir, package["core"])
     if len(core) != APPS_START:
@@ -245,6 +254,24 @@ def _append_region(resident, data):
     offset = cur
     resident.extend(data)
     return offset
+
+
+def partition_apps(package, selected_ids):
+    """Split selected apps into resident built-ins and archive-installed apps."""
+    known = {a["id"] for a in package["apps"]}
+    selected = list(dict.fromkeys(selected_ids))
+    missing = set(selected) - known
+    if missing:
+        raise ValueError("unknown app(s): " + ", ".join(sorted(missing)))
+    if not selected:
+        raise ValueError("select at least one app")
+    archive_order = [a for a in package.get("archive_apps", [])]
+    archive_set = set(archive_order)
+    resident_ids = [a for a in selected if a not in archive_set]
+    archive_ids = [a for a in archive_order if a in set(selected)]
+    if not resident_ids and archive_ids:
+        resident_ids = [archive_ids.pop(0)]
+    return resident_ids, archive_ids
 
 
 def compose_resident(package_dir, package, selected_ids):
@@ -399,7 +426,8 @@ def make_alloc_payload(template, total_size):
 
 def build_install_payload(package_dir, package, selected_ids, os_version=SUPPORTED_OS):
     module_type = profiles.module_type_for_os(os_version)
-    resident = compose_resident(package_dir, package, selected_ids)
+    resident_ids, _ = partition_apps(package, selected_ids)
+    resident = compose_resident(package_dir, package, resident_ids)
     alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
     chunks = mkdev.chunk_resident(resident, CHUNK_SIZE)
     modules = [(name, mpypack.build_module_bytes(name, chunk, module_type=module_type)) for name, chunk in chunks]
