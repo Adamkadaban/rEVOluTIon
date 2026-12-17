@@ -6,11 +6,16 @@ constants store raw bytes (no base64 expansion) and the Evo Python runtime
 finds RAM type-15 AppVars by module name on `import`, so large installer
 payloads can be staged as several small modules via `send-appvar`.
 """
-import os, pathlib, shutil, struct, subprocess, tempfile
+import pathlib, struct
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-MPY_CROSS = pathlib.Path(os.environ.get('MPY_CROSS') or shutil.which('mpy-cross')
-                         or (pathlib.Path(__file__).resolve().parent / 'mpy-cross'))
+
+# Byte-for-byte MPY v5 header and raw-code prefix for MicroPython v1.12
+# module `DATA = b'...'` saved with source name `evo.py`. The constant object
+# is serialized last as type 'b', big-endian base-128 length, raw bytes.
+_MPY_DATA_PREFIX = bytes.fromhex(
+    "4d05031f" "20" "38" "000a0007" "0c65766f2e7079" "0023001608444154415163010062"
+)
 
 class _PackHelpers:
     @staticmethod
@@ -78,20 +83,25 @@ def wrap_type15(name, mpy, usb):
     )
     return body + usb.evo_checksum(body).to_bytes(2, 'big')
 
+def _mpy_uint(n):
+    groups = [n & 0x7f]
+    n >>= 7
+    while n:
+        groups.append(0x80 | (n & 0x7f))
+        n >>= 7
+    return bytes(reversed(groups))
+
+
+def build_mpy_data(data):
+    return _MPY_DATA_PREFIX + _mpy_uint(len(data)) + bytes(data)
+
+
+def build_module_bytes(name, data):
+    mpy_bytes = build_mpy_data(data)
+    return wrap_type15(name, mpy_bytes, _usb())
+
+
 def build_module(out_path, name, data):
-    out_path = pathlib.Path(out_path)
-    with tempfile.TemporaryDirectory(prefix='evompydata_') as td:
-        src = pathlib.Path(td) / f'{name}.py'
-        mpy = pathlib.Path(td) / f'{name}.mpy'
-        # repr() yields a valid Python bytes literal; compiled constant is raw.
-        src.write_text('DATA = ' + repr(bytes(data)) + '\n', encoding='ascii')
-        if not pathlib.Path(MPY_CROSS).exists():
-            raise RuntimeError('mpy-cross not found; set MPY_CROSS or install it in PATH')
-        subprocess.run([str(MPY_CROSS), '-mcache-lookup-bc', '-o', str(mpy), str(src)], check=True)
-        mpy_bytes = mpy.read_bytes()
-    if mpy_bytes[:4] != b'\x4d\x05\x03\x1f':
-        raise RuntimeError(f'unexpected MPY header {mpy_bytes[:4].hex()}')
-    usb = _usb()
-    wrapper = wrap_type15(name, mpy_bytes, usb)
-    out_path.write_bytes(wrapper)
-    return len(mpy_bytes), len(wrapper)
+    wrapper = build_module_bytes(name, data)
+    pathlib.Path(out_path).write_bytes(wrapper)
+    return len(build_mpy_data(data)), len(wrapper)

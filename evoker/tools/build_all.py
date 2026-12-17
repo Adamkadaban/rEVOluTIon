@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-import os, subprocess, struct, shutil, sys, importlib.util, re
+import argparse, hashlib, json, os, re, shutil, subprocess, sys
 from pathlib import Path
-from launcher_manifest import generate
 
 EVOKER = Path(__file__).resolve().parents[1]
 ROOT = EVOKER.parent
@@ -9,42 +8,91 @@ BUILD = EVOKER / 'build'
 API = ROOT / 'api'
 RUNTIME = EVOKER / 'sdk'
 JAILBREAK = ROOT / 'jailbreak'
-import json
-MANIFEST = json.loads((ROOT / 'apps/apps.json').read_text())
-APPS = [(a['name'], f"apps/{a['name']}/{a['name']}.c") for a in MANIFEST]
-if not APPS:
-    raise SystemExit('cannot package an empty apps manifest (min 1)')
-if len(APPS) > 16:
-    raise SystemExit('too many apps (max 16)')
+TOOLS = EVOKER / 'tools'
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
 
-LAUNCHER_OFF = 0x1100
-APPS_START_MIN = 0x1800
-ICON_N_OFF = 0x9800
-ICON_S_OFF = 0x9A20
-META_OFF = 0x9D00
-DESC_OFF = 0x9E00
-ROWS_OFF = 0x9F00
-SAVE_OFF = 0xA000
-FONT_SPACING_OFF = 0xB000
-TOTAL = 0xB060
-API_PTRS_OFF = 0x10C0
-ICON_GETTER_OFF = 0xA0
-META_GETTER_LIT_OFF = 0x94
+import evopack
+
+ALL_APPS = json.loads((ROOT / 'apps/apps.json').read_text())
+
+
+LLVM_TOOLS = ['ld.lld', 'llvm-objcopy', 'llvm-objdump', 'llvm-nm']
+CC = None
+
+
+WINDOWS_EXES = ('.exe', '.cmd', '.bat', '.com')
+
+
+def _is_executable(path):
+    if not path.is_file():
+        return False
+    if os.name == 'nt':
+        return path.suffix.lower() in WINDOWS_EXES
+    return os.access(path, os.X_OK)
+
+
+def resolve_tool(name):
+    p = shutil.which(name)
+    if p:
+        return os.path.abspath(p)
+    if os.name == 'nt' and not name.lower().endswith(WINDOWS_EXES):
+        p = shutil.which(name + '.exe')
+        if p:
+            return os.path.abspath(p)
+    path = Path(name)
+    if _is_executable(path):
+        return os.path.abspath(path)
+    if os.name == 'nt' and path.suffix.lower() not in WINDOWS_EXES:
+        path = Path(name + '.exe')
+        if _is_executable(path):
+            return os.path.abspath(path)
+    return None
+
+
+def find_cc():
+    env_cc = os.environ.get('CC')
+    if env_cc:
+        return env_cc
+    for name in ('arm-linux-gnueabihf-gcc', 'arm-none-eabi-gcc'):
+        if resolve_tool(name):
+            return name
+    return None
+
+
+def check_tools(cc):
+    missing = [t for t in LLVM_TOOLS if not resolve_tool(t)]
+    if not resolve_tool(cc):
+        missing.insert(0, cc)
+    if missing:
+        raise SystemExit(
+            'missing build tool(s): ' + ', '.join(missing)
+            + '\ninstall LLVM and arm-none-eabi-gcc (or arm-linux-gnueabihf-gcc),'
+            + ' or set CC to the compiler path'
+        )
+
 
 def run(cmd, cwd=ROOT):
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    exe = resolve_tool(cmd[0])
+    if exe:
+        cmd = [exe, *cmd[1:]]
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        raise SystemExit(f'missing build tool: {cmd[0]}') from exc
     if r.returncode != 0:
         print('CMD FAILED:', ' '.join(map(str, cmd)))
         print(r.stdout); print(r.stderr)
         raise SystemExit(1)
     return r
 
+
 def build_c(src, out):
     src_path = str((ROOT / src).resolve())
     out_path = str(Path(out).resolve())
     obj = str(Path(out_path).with_suffix('.o'))
     elf = str(Path(out_path).with_suffix('.elf'))
-    run(['arm-linux-gnueabihf-gcc', '-mcpu=cortex-m33+nodsp', '-mthumb',
+    run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb',
          '-mfloat-abi=soft', '-Os', '-fPIC', '-msingle-pic-base', '-mpic-register=r9',
          '-ffreestanding', '-nostdlib', '-fno-builtin', '-fno-stack-protector',
          '-fno-zero-initialized-in-bss', '-fno-asynchronous-unwind-tables',
@@ -52,7 +100,7 @@ def build_c(src, out):
          '-c', src_path, '-o', obj])
     run(['ld.lld', '-T', str(API / 'app.ld'), '--entry=app_main', '-o', elf, obj])
     run(['llvm-objcopy', '-O', 'binary', elf, out_path])
-    rr = run(['llvm-readelf', '-r', obj])
+    rr = run(['llvm-objdump', '-r', obj])
     bad = [l for l in rr.stdout.splitlines() if ('R_ARM_ABS32' in l or 'MOVW_ABS' in l or 'MOVT_ABS' in l)]
     if bad:
         print('ERROR: absolute data/code relocation in', src)
@@ -66,157 +114,33 @@ def build_c(src, out):
         print('\n'.join(dsp[:10]))
         raise SystemExit('compile with -mcpu=cortex-m33+nodsp')
 
-def align4(x): return (x + 3) & ~3
 
-def emit_add_imm(out, reg_dst, base, off, tmp='r1'):
-    # out: list of asm lines; computes reg_dst = base + off
-    lo = off & 0xFFFF; hi = (off >> 16) & 0xFFFF
-    out.append(f'    movw    {tmp}, #{lo}')
-    if hi:
-        out.append(f'    movt    {tmp}, #{hi}')
-    out.append(f'    add     {reg_dst}, {base}, {tmp}')
+def parse_selection(args):
+    names = [a['name'] for a in ALL_APPS]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise SystemExit('duplicate app name(s) in apps/apps.json: ' + ', '.join(duplicates))
+    if args.apps is None:
+        chosen = list(ALL_APPS)
+    else:
+        wanted = []
+        for item in args.apps:
+            wanted.extend(x for x in re.split(r'[\s,]+', item) if x)
+        by_name = {a['name']: a for a in ALL_APPS}
+        missing = [n for n in wanted if n not in by_name]
+        if missing:
+            raise SystemExit('unknown app(s): ' + ', '.join(missing)
+                             + '\navailable: ' + ', '.join(by_name))
+        wanted_set = set(wanted)
+        chosen = [a for a in ALL_APPS if a['name'] in wanted_set]
+    if not chosen:
+        raise SystemExit('select at least one app')
+    if len(chosen) > evopack.MAX_APPS:
+        raise SystemExit(f'too many apps (max {evopack.MAX_APPS})')
+    return chosen
 
-def main():
-    BUILD.mkdir(exist_ok=True)
-    # Generate apps manifest header for the launcher
-    generate(BUILD / 'apps_manifest.h')
-    # Launcher
-    build_c('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'))
-    launcher_size = (BUILD / 'launcher.bin').stat().st_size
-    # Build every manifest app from its C source; missing sources fall back
-    # to the placeholder stub so the launcher can still be built.
-    app_files = []
-    stub = BUILD / 'stub.bin'
-    if any(not (ROOT / src).exists() for name, src in APPS):
-        build_c('evoker/tools/stub.c', str(stub))
-    for name, src in APPS:
-        sp = ROOT / src
-        path = BUILD / f'{name}.bin'
-        if sp.exists():
-            build_c(src, str(path))
-        else:
-            shutil.copy(stub, path)
-        app_files.append((name, path))
 
-    # Layout
-    apps_start = align4(max(APPS_START_MIN, LAUNCHER_OFF + launcher_size + 0x40))
-    cur = apps_start
-    app_layout = []
-    for name, path in app_files:
-        data = path.read_bytes()
-        app_layout.append((name, cur, len(data), path))
-        cur = align4(cur + len(data))
-    global ICON_N_OFF, ICON_S_OFF, META_OFF, DESC_OFF, ROWS_OFF, SAVE_OFF, FONT_SPACING_OFF, TOTAL
-    icon_n_size = (EVOKER / 'proto/icon_n.bin').stat().st_size
-    icon_s_size = (EVOKER / 'proto/icon_s.bin').stat().st_size
-    ICON_N_OFF = align4(cur)
-    ICON_S_OFF = align4(ICON_N_OFF + icon_n_size)
-    META_OFF = align4(ICON_S_OFF + icon_s_size)
-    DESC_OFF = align4(META_OFF + 0xC4)
-    ROWS_OFF = align4(DESC_OFF + 0x20)
-    SAVE_OFF = align4(ROWS_OFF + 0x100)
-    FONT_SPACING_OFF = align4(SAVE_OFF + 0x410)
-    BASE_TOTAL = align4(FONT_SPACING_OFF + 0x60)
-    PERSIST_OFF = align4(BASE_TOTAL)
-    PERSIST_SIZE = 0x4400
-    TOTAL = align4(PERSIST_OFF + PERSIST_SIZE)
-    print('launcher', launcher_size, 'bytes at', hex(LAUNCHER_OFF))
-    for n, o, s, p in app_layout:
-        print(f'app {n:10s} {o:#06x}..{o+s:#06x} ({s} bytes)')
-    print(f'layout: icons {ICON_N_OFF:#x} meta {META_OFF:#x} rows {ROWS_OFF:#x} persist {PERSIST_OFF:#x} total {TOTAL:#x}')
-
-    # Resident assembly
-    runtime = (RUNTIME / 'runtime.S').read_text().replace('.equ APP_COUNT, 8', f'.equ APP_COUNT, {len(MANIFEST)}')
-    runtime = runtime.replace('.equ ICON_N_OFF, 0x9800', f'.equ ICON_N_OFF, {ICON_N_OFF:#x}')
-    runtime = runtime.replace('.equ ICON_S_OFF, 0x9A20', f'.equ ICON_S_OFF, {ICON_S_OFF:#x}')
-    runtime = runtime.replace('.equ SAVE_OFF, 0x0', f'.equ SAVE_OFF, {SAVE_OFF:#x}')
-    runtime = runtime.replace('.equ FONT_SPACING_OFF, 0x0', f'.equ FONT_SPACING_OFF, {FONT_SPACING_OFF:#x}')
-    runtime = runtime.replace('.equ META_OFF, 0x0', f'.equ META_OFF, {META_OFF:#x}')
-    runtime = runtime.replace('.equ DESC_OFF, 0x0', f'.equ DESC_OFF, {DESC_OFF:#x}')
-    runtime = runtime.replace('.equ ROWS_OFF, 0x0', f'.equ ROWS_OFF, {ROWS_OFF:#x}')
-    runtime = runtime.replace('.equ PERSIST_INSTALL_HOOKS_OFF, 0', f'.equ PERSIST_INSTALL_HOOKS_OFF, {PERSIST_OFF + 0x220:#x}')
-    runtime = runtime.replace('.equ PERSIST_API_CHECKPOINT_OFF, 0', f'.equ PERSIST_API_CHECKPOINT_OFF, {PERSIST_OFF + 0x560:#x}')
-    runtime = runtime.replace('.equ APP_PTRS_OFF, 0x0', f'.equ APP_PTRS_OFF, {PERSIST_OFF + 0x3F00:#x}')
-    runtime = runtime.replace('.equ KEY_DOWN_OFF, 0x0', f'.equ KEY_DOWN_OFF, {PERSIST_OFF + 0x3F40:#x}')
-    extra = (RUNTIME / 'runtime_extra.S').read_text()
-    extra = extra.replace('@APP_TABLE_WORDS@',
-                          '\n'.join(f'    .long {off}' for _, off, _, _ in app_layout))
-    runtime = runtime.replace('.include "sdk/runtime_extra.S"', extra)
-    runtime = runtime.replace('sdk/font_ce.bin', 'api/font_ce.bin')
-    nm_launcher = run(['llvm-nm', '-n', str(BUILD / 'launcher.elf')]).stdout
-    mask_off = None
-    for line in nm_launcher.splitlines():
-        parts = line.split()
-        if len(parts) == 3 and parts[2] == 'app_mask':
-            mask_off = int(parts[0], 16)
-    if mask_off is None:
-        raise SystemExit('launcher app_mask symbol missing')
-    APP_MASK_OFF = LAUNCHER_OFF + mask_off
-    lines = [runtime, '']
-    lines.append(f'    .org 0x{LAUNCHER_OFF:X}')
-    lines.append('launcher_entry:')
-    lines.append('    .incbin "evoker/build/launcher.bin"')
-    for i, (name, off, size, path) in enumerate(app_layout):
-        lines.append(f'    .org 0x{off:X}')
-        lines.append(f'app_blob_{i}:')
-        lines.append(f'    .incbin "evoker/build/{name}.bin"')
-    lines.append(f'    .org 0x{ICON_N_OFF:X}')
-    lines.append('icon_normal:')
-    lines.append('    .incbin "evoker/proto/icon_n.bin"')
-    lines.append(f'    .org 0x{ICON_S_OFF:X}')
-    lines.append('icon_selected:')
-    lines.append('    .incbin "evoker/proto/icon_s.bin"')
-    lines.append(f'    .org 0x{META_OFF:X}')
-    lines.append('meta_record:')
-    lines.append('    .space 0xC4')
-    lines.append(f'    .org 0x{DESC_OFF:X}')
-    lines.append('descriptor:')
-    lines.append('    .space 0x20')
-    lines.append(f'    .org 0x{ROWS_OFF:X}')
-    lines.append('rows:')
-    lines.append('    .space 0x100')
-    lines.append(f'    .org 0x{SAVE_OFF:X}')
-    lines.append('save_area:')
-    lines.append('    .space 0x410')
-    lines.append(f'    .org 0x{FONT_SPACING_OFF:X}')
-    lines.append('    .incbin "api/font_ce_spacing.bin"')
-    lines.append('    .space 0x1')
-    lines.append(f'    .org 0x{PERSIST_OFF:X}')
-    lines.append((RUNTIME / 'persistence.S').read_text())
-    lines.append(f'    .org 0x{PERSIST_OFF + 0x3F00:X}')
-    lines.append('    .p2align 2')
-    lines.append('app_ptrs:')
-    lines.append('    .space 0x40')
-    lines.append(f'    .org 0x{PERSIST_OFF + 0x3F40:X}')
-    lines.append('    .p2align 2')
-    lines.append((RUNTIME / 'key_down.S').read_text())
-    (BUILD / 'resident.S').write_text('\n'.join(lines) + '\n')
-    run(['llvm-mc', '--triple=thumbv8m.main-none-eabi', '-mcpu=cortex-m33',
-         '-filetype=obj', str(BUILD / 'resident.S'), '-o', str(BUILD / 'resident.o')])
-    run(['llvm-objcopy', '-O', 'binary', '--only-section=.text', str(BUILD / 'resident.o'), str(BUILD / 'resident.bin')])
-    symtab = run(['llvm-readelf', '-s', str(BUILD / 'resident.o')]).stdout
-    def sym_offset(name):
-        for line in symtab.splitlines():
-            parts = line.split()
-            if len(parts) >= 8 and parts[-1] == name:
-                return int(parts[1], 16)
-        raise SystemExit(f'missing symbol {name} in resident object')
-    if sym_offset('persist_install_hooks') != PERSIST_OFF + 0x220:
-        raise SystemExit('persist_install_hooks moved; update post_install offset computation')
-    if sym_offset('api_checkpoint') != PERSIST_OFF + 0x560:
-        raise SystemExit('api_checkpoint moved; update PERSIST_API_CHECKPOINT_OFF in build_all.py')
-    rsize = (BUILD / 'resident.bin').stat().st_size
-    if rsize > TOTAL:
-        raise SystemExit(f'resident size {rsize:#x} exceeds reserved {TOTAL:#x}')
-    if rsize < TOTAL:
-        with (BUILD / 'resident.bin').open('ab') as f:
-            f.write(b'\0' * (TOTAL - rsize))
-        rsize = TOTAL
-
-    if '--resident-only' in sys.argv:
-        return
-
-    # Stage 1: tiny native allocator/free-previous payload
+def build_alloc_payload():
     out = ['    .syntax unified', '    .thumb', '    .text', '    .global _start', '_start:',
            '    push    {r3-r11, lr}',
            '    adr.w   r4, results',
@@ -244,8 +168,8 @@ def main():
            '    blx     r2',
            'no_prev:',
            '    movs    r0, #1',
-           f'    movw    r1, #:lower16:{TOTAL}',
-           f'    movt    r1, #:upper16:{TOTAL}',
+           f'    movw    r1, #:lower16:{evopack.APPS_START}',
+           f'    movt    r1, #:upper16:{evopack.APPS_START}',
            '    movw    r3, #0x62D1', '    movt    r3, #0x0044', '    blx     r3',
            '    str     r0, [r4, #0]', '    cbz     r0, si_fail',
            '    movw    r3, #0x38E9', '    movt    r3, #0x0044', '    blx     r3',
@@ -254,36 +178,192 @@ def main():
            '    movs    r0, #1', '    pop     {r3-r11, pc}',
            '    .p2align 2',
            '    .org    0x100', 'results:', '    .space  0x20']
-    (BUILD / 'alloc_payload.S').write_text('\n'.join(out) + '\n')
-    run(['llvm-mc', '--triple=thumbv8m.main-none-eabi', '-mcpu=cortex-m33',
-         '-filetype=obj', str(BUILD / 'alloc_payload.S'), '-o', str(BUILD / 'alloc_payload.o')])
-    run(['llvm-objcopy', '-O', 'binary', '--only-section=.text', str(BUILD / 'alloc_payload.o'), str(BUILD / 'alloc_payload.bin')])
-    print('alloc payload', (BUILD / 'alloc_payload.bin').stat().st_size, 'bytes')
+    src = BUILD / 'alloc_payload.S'
+    src.write_text('\n'.join(out) + '\n')
+    run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb', '-c', str(src),
+         '-o', str(BUILD / 'alloc_payload.o')])
+    run(['llvm-objcopy', '-O', 'binary', '--only-section=.text',
+         str(BUILD / 'alloc_payload.o'), str(BUILD / 'alloc_payload.bin')])
+    return BUILD / 'alloc_payload.bin'
 
-    # Low-memory chunked installer: compiled MPY modules carry the resident
-    # bytes raw (no base64 expansion) and are staged with send-appvar.
-    sys.path.insert(0, str(EVOKER / 'tools'))
-    import mkdev
-    chunk_size = 16000
-    nmods = (rsize + chunk_size - 1) // chunk_size
-    names = [f'evo{chr(ord("a") + i)}' for i in range(nmods)]
-    for old in BUILD.glob('evo[a-z].8xpy2'):
-        old.unlink()
-    cwd = os.getcwd()
-    os.chdir(BUILD)
-    mkdev.build_chunked('installtile', str(BUILD / 'resident.bin'),
-                        str(BUILD / 'alloc_payload.bin'), names,
-                        post_off=0xA20, handle_off=0xFD4, mark_off=0xFD8,
-                        alloc_results_off=0x100, chunk_size=chunk_size,
-                        app_mask_off=APP_MASK_OFF, app_mask=(1 << len(APPS)) - 1)
-    os.chdir(cwd)
-    JAILBREAK.mkdir(exist_ok=True)
-    for old in JAILBREAK.glob('evo[a-z].8xpy2'):
-        old.unlink()
-    for mod in names:
-        shutil.copy2(BUILD / f'{mod}.8xpy2', JAILBREAK / f'{mod}.8xpy2')
-    shutil.copy2(BUILD / 'installtile.py', JAILBREAK / 'installtile.py')
-    print('built', len(names), 'payload modules in jailbreak/')
+
+def build_core(launcher_size):
+    if launcher_size > evopack.LAUNCHER_MAX:
+        raise SystemExit(f'launcher size {launcher_size:#x} exceeds reserved '
+                         f'{evopack.LAUNCHER_MAX:#x}')
+    runtime = (RUNTIME / 'runtime.S').read_text()
+    extra = (RUNTIME / 'runtime_extra.S').read_text()
+    runtime = runtime.replace('.include "sdk/runtime_extra.S"', extra)
+    runtime = runtime.replace('sdk/font_ce.bin', 'api/font_ce.bin')
+    lines = [runtime, '']
+    lines.append(f'    .org 0x{evopack.LAUNCHER_OFF:X}')
+    lines.append('launcher_entry:')
+    lines.append('    .incbin "evoker/build/launcher.bin"')
+    lines.append(f'    .org 0x{evopack.HEADER_OFF:X}')
+    lines.append('resident_header:')
+    lines.append(f'    .space 0x{evopack.HEADER_SIZE:X}')
+    lines.append(f'    .org 0x{evopack.CATALOG_OFF:X}')
+    lines.append('app_catalog:')
+    lines.append(f'    .space 0x{evopack.CATALOG_SIZE:X}')
+    lines.append(f'    .org 0x{evopack.PERSIST_OFF:X}')
+    lines.append((RUNTIME / 'persistence.S').read_text())
+    lines.append(f'    .org 0x{evopack.APP_PTRS_OFF:X}')
+    lines.append('    .p2align 2')
+    lines.append('app_ptrs:')
+    lines.append('    .space 0x40')
+    lines.append(f'    .org 0x{evopack.KEY_DOWN_OFF:X}')
+    lines.append('    .p2align 2')
+    lines.append((RUNTIME / 'key_down.S').read_text())
+    resident_s = BUILD / 'resident_core.S'
+    resident_s.write_text('\n'.join(lines) + '\n')
+    run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb', '-c', str(resident_s),
+         '-o', str(BUILD / 'resident_core.o')])
+    run(['llvm-objcopy', '-O', 'binary', '--only-section=.text',
+         str(BUILD / 'resident_core.o'), str(BUILD / 'resident_core.bin')])
+    symtab = run(['llvm-nm', '-n', str(BUILD / 'resident_core.o')]).stdout
+
+    def sym_offset(name):
+        for line in symtab.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[-1] == name:
+                return int(parts[0], 16)
+        raise SystemExit(f'missing symbol {name} in resident core object')
+
+    checks = {
+        'resident_header': evopack.HEADER_OFF,
+        'app_catalog': evopack.CATALOG_OFF,
+        'post_install': evopack.POST_INSTALL_OFF,
+        'persist_install_hooks': evopack.PERSIST_INSTALL_HOOKS_OFF,
+        'api_checkpoint': evopack.PERSIST_API_CHECKPOINT_OFF,
+        'app_ptrs': evopack.APP_PTRS_OFF,
+        'api_key_down': evopack.KEY_DOWN_OFF,
+    }
+    for name, expect in checks.items():
+        got = sym_offset(name)
+        if got != expect:
+            raise SystemExit(f'{name} at {got:#x}, expected {expect:#x}')
+    core = bytearray((BUILD / 'resident_core.bin').read_bytes())
+    if len(core) > evopack.APPS_START:
+        raise SystemExit(f'resident core {len(core):#x} exceeds {evopack.APPS_START:#x}')
+    core.extend(b'\0' * (evopack.APPS_START - len(core)))
+    return bytes(core)
+
+
+def file_entry(rel, data):
+    return {'file': rel, 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+
+
+def package_output_dir(out_dir):
+    out = Path(out_dir).resolve()
+    if out == ROOT or ROOT.is_relative_to(out):
+        raise SystemExit(f'refusing to write package output into {out}')
+    protected = [EVOKER, API, RUNTIME, ROOT / 'apps', ROOT / 'installer', BUILD]
+    for path in protected:
+        if path == out or path.is_relative_to(out) or out.is_relative_to(path):
+            raise SystemExit(f'refusing to write package output into {out}')
+    return out
+
+
+def write_package(out_dir, selected, core, alloc, launcher_size):
+    out = package_output_dir(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for old in list(out.glob('evo*.8xpy2')) + [out / 'installtile.py']:
+        if old.is_file():
+            old.unlink()
+    apps_dir = out / 'apps'
+    apps_dir.mkdir(exist_ok=True)
+    for old in apps_dir.glob('*.bin'):
+        if old.is_file():
+            old.unlink()
+    assets_dir = out / 'assets'
+    assets_dir.mkdir(exist_ok=True)
+    for old in assets_dir.glob('*.bin'):
+        if old.is_file():
+            old.unlink()
+
+    core_path = out / 'core.bin'
+    core_path.write_bytes(core)
+    alloc_path = out / 'alloc_payload.bin'
+    alloc_path.write_bytes(alloc)
+
+    asset_sources = {
+        'icon_n': EVOKER / 'proto/icon_n.bin',
+        'icon_s': EVOKER / 'proto/icon_s.bin',
+        'font_spacing': ROOT / 'api/font_ce_spacing.bin',
+    }
+    assets = {}
+    for name, src in asset_sources.items():
+        data = src.read_bytes()
+        rel = f'assets/{src.name}'
+        (out / rel).write_bytes(data)
+        assets[name] = entry = file_entry(rel, data)
+        entry.pop('size', None)
+
+    app_entries = []
+    for app in selected:
+        name = app['name']
+        src_path = ROOT / 'apps' / name / f'{name}.c'
+        if not src_path.exists():
+            raise SystemExit(f'missing source for selected app {name}: {src_path}')
+        bin_path = BUILD / f'{name}.bin'
+        build_c(f'apps/{name}/{name}.c', str(bin_path))
+        data = bin_path.read_bytes()
+        rel = f'apps/{name}.bin'
+        (out / rel).write_bytes(data)
+        app_entries.append({
+            'id': name,
+            'title': app['title'],
+            'desc': app['desc'],
+            'icon': app.get('icon', '00ff81818181ff00'),
+            **file_entry(rel, data),
+        })
+
+    package = {
+        'format': evopack.PACKAGE_FORMAT,
+        'os': evopack.SUPPORTED_OS,
+        'core': file_entry('core.bin', core),
+        'alloc': file_entry('alloc_payload.bin', alloc),
+        'assets': assets,
+        'apps': app_entries,
+    }
+    # Keep the package manifest compact and deterministic.
+    (out / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
+
+    # Reload and compose a full payload to validate the generated package.
+    package = evopack.load_package(out)
+    ids = [a['id'] for a in package['apps']]
+    resident, _, _ = evopack.build_install_payload(out, package, ids)
+    print('package:', len(app_entries), 'apps, resident', f'{len(resident):#x}', 'bytes')
+    return package
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Build EVOKER apps and installer package')
+    parser.add_argument('--apps', nargs='+',
+                        help='app ids to build (default: all manifest apps); comma or space separated')
+    parser.add_argument('--out', default=str(JAILBREAK), help='package output directory')
+    args = parser.parse_args()
+    global CC
+    selected = parse_selection(args)
+    package_output_dir(args.out)
+    CC = find_cc()
+    if not CC:
+        raise SystemExit(
+            'missing C compiler: install arm-none-eabi-gcc or arm-linux-gnueabihf-gcc,'
+            ' or set CC to the compiler path'
+        )
+    check_tools(CC)
+    BUILD.mkdir(exist_ok=True)
+
+    build_c('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'))
+    launcher_size = (BUILD / 'launcher.bin').stat().st_size
+    print('launcher', launcher_size, 'bytes at', hex(evopack.LAUNCHER_OFF))
+    core = build_core(launcher_size)
+    alloc = build_alloc_payload().read_bytes()
+    print('core', f'{len(core):#x}', 'bytes; alloc payload', len(alloc), 'bytes')
+    write_package(args.out, selected, core, alloc, launcher_size)
+    print('built package for', ', '.join(a['name'] for a in selected))
+
 
 if __name__ == '__main__':
     main()

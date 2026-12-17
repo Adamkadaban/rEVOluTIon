@@ -9,9 +9,9 @@ Usage:
   description  launcher description (<=32 printable ASCII chars)
   icon_hex     optional 8x8 1bpp icon as 16 hex digits (row-major, MSB first)
 
-The script appends the app to apps/apps.json and creates apps/<name>.c from
-api/template/app_template.c. Run evoker/tools/build_all.py to rebuild the launcher and
-installer/device harness.
+The script appends the app to apps/apps.json and creates apps/<name>/<name>.c from
+api/template/app_template.c. Run evoker/tools/build_all.py --apps <name> to rebuild
+the installer package.
 """
 import json, re, sys
 from pathlib import Path
@@ -27,7 +27,7 @@ def main():
     if not re.fullmatch(r'[a-z][a-z0-9_]{0,15}', name):
         print('name must be lowercase letters/digits/underscore, starting with a letter (max 16)')
         return 1
-    if name in {'launcher', 'resident', 'stub', 'alloc_payload'}:
+    if name in {'launcher', 'resident', 'resident_core', 'stub', 'alloc_payload'}:
         print(f'{name!r} is reserved for build outputs')
         return 1
     if not title.strip() or len(title) > 12:
@@ -64,7 +64,7 @@ def main():
     manifest_path.write_text('[\n' + ',\n'.join('  ' + json.dumps(a) for a in manifest) + '\n]\n')
     print(f'created {src_path}')
     print(f'added {name!r} to apps/apps.json')
-    print('Next: edit the app, then rebuild with python3 evoker/tools/build_all.py')
+    print(f'Next: edit the app, then rebuild with python3 evoker/tools/build_all.py --apps {name}')
     return 0
 
 if __name__ == '__main__':

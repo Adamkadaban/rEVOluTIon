@@ -276,23 +276,21 @@ finally:
           'source', len(py), 'bytes')
 
 
-def build_chunked(name, resident_bin, alloc_bin, module_names,
-                  post_off, handle_off, mark_off, alloc_results_off,
-                  chunk_size=24000, app_mask_off=None, app_mask=0xFFFFFFFF):
-    """Build low-memory installer source; resident data lives in compiled MPY
-    modules (staged as RAM type-15 AppVars via send-appvar)."""
-    import sys as _sys
-    _sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-    import mpypack
-    code = pathlib.Path(resident_bin).read_bytes()
+def chunk_resident(resident, chunk_size=16000):
+    code = bytes(resident)
     chunks = [code[i:i + chunk_size] for i in range(0, len(code), chunk_size)]
-    if len(chunks) != len(module_names):
-        raise ValueError('module count does not match chunks')
-    alloc = pathlib.Path(alloc_bin).read_bytes()
-    a64 = base64.b64encode(alloc).decode('ascii')
+    if len(chunks) > 26:
+        raise ValueError('too many payload chunks (max 26)')
+    return [(f'evo{chr(ord("a") + i)}', chunk) for i, chunk in enumerate(chunks)]
+
+
+def build_chunked_source(name, chunks, alloc_bin, post_off, handle_off, mark_off,
+                         alloc_results_off):
+    """Build the MicroPython installer source for a resident image."""
+    a64 = base64.b64encode(bytes(alloc_bin)).decode('ascii')
     stream = ''
     off = 0
-    for mod, chunk in zip(module_names, chunks):
+    for mod, chunk in chunks:
         stream += (
             f'        import {mod}\n'
             f'        b = {mod}.DATA\n'
@@ -307,9 +305,7 @@ def build_chunked(name, resident_bin, alloc_bin, module_names,
             f'        gc.collect()\n'
         )
         off += len(chunk)
-    if app_mask_off is not None:
-        stream += f'        write32(base + {app_mask_off}, 0x{app_mask & 0xFFFFFFFF:08X})  # RVO_MASK\n'
-    py = f'''# {name} - low-memory chunked installer (data modules staged via send-appvar)
+    return f"""# {name} - low-memory chunked installer (data modules staged via send-appvar)
 import gc, sys, ti_system
 try: del blob, CODE, _B64, S1, _A64
 except Exception: pass
@@ -378,7 +374,7 @@ try:
         print("{name} ret=%08X alloc failed" % (ret1 & 0xffffffff))
 except ImportError as e:
     print("{name} MISSING DATA MODULE:", e)
-    print("stage build/evo?.8xpy2 with send-appvar first")
+    print("stage installer payload modules first")
 finally:
     try: write32(vh, vt)
     except Exception: pass
@@ -388,12 +384,4 @@ finally:
         try: exec("del " + _n)
         except Exception: pass
     gc.collect()
-'''
-    pathlib.Path(name + '.py').write_text(py)
-    mods = []
-    for i, (mod, chunk) in enumerate(zip(module_names, chunks)):
-        wrapper = pathlib.Path(resident_bin).with_name(f'{mod}.8xpy2')
-        ms, ws = mpypack.build_module(wrapper, mod, chunk)
-        mods.append((mod, len(chunk), ms, ws))
-    print(name, 'source', len(py), 'bytes; modules', mods)
-    return mods
+"""
