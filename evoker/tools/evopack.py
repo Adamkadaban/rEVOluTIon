@@ -25,19 +25,26 @@ import mpypack
 ROOT = TOOLS.parents[1]
 PACKAGE_FORMAT = 1
 SUPPORTED_OS = "7.0.0.3996"
-MAX_APPS = 16
+MAX_APPS = 16                       # built-in app offsets fit in the resident header
+CATALOG_CAPACITY = 32              # built-in + installable archive apps
 CHUNK_SIZE = 16000
+DYN_CODE_MAX = 0x4000              # trailing resident scratch buffer for one archive app
+APP_SLOTS = tuple(f"evp{chr(ord('a') + i)}" for i in range(16))
+APP_MAGIC = b"EVAP"                # installed archive app payload magic
+APP_VERSION = 1
 
 LAUNCHER_OFF = 0x1100
-LAUNCHER_MAX = 0x1400
+LAUNCHER_MAX = 0xF00               # leave 0x2000..0x2500 for dynamic.S
+DYNAMIC_OFF = 0x2000
 HEADER_OFF = 0x2500
 HEADER_SIZE = 0x80
 CATALOG_OFF = 0x2580
 CATALOG_ENTRY_SIZE = 72
-CATALOG_SIZE = MAX_APPS * CATALOG_ENTRY_SIZE
-PERSIST_OFF = 0x2A00                # persistence.S (archive/title/uninstall) + title table
+APP_HEADER_SIZE = 12 + CATALOG_ENTRY_SIZE
+CATALOG_SIZE = CATALOG_CAPACITY * CATALOG_ENTRY_SIZE
+PERSIST_OFF = CATALOG_OFF + CATALOG_SIZE
 PERSIST_SIZE = 0x4400
-APPS_START = 0x6E00
+APPS_START = PERSIST_OFF + PERSIST_SIZE
 PERSIST_API_CHECKPOINT_OFF = PERSIST_OFF + 0x560   # legacy no-op api_checkpoint
 APP_PTRS_OFF = PERSIST_OFF + 0x3F00                # relocated app entry pointers
 KEY_DOWN_OFF = PERSIST_OFF + 0x3F40                # key_down.S (held-key check)
@@ -273,9 +280,12 @@ def compose_resident(package_dir, package, selected_ids):
     rows_off = _append_region(resident, b"\0" * ROWS_SIZE)
     save_off = _append_region(resident, b"\0" * SAVE_SIZE)
     font_off = _append_region(resident, spacing)
-    total = align4(len(resident))
-    if total > len(resident):
-        resident.extend(b"\0" * (total - len(resident)))
+    # The last region is the scratch buffer for archive-installed apps.
+    cur = align4(len(resident))
+    if cur > len(resident):
+        resident.extend(b"\0" * (cur - len(resident)))
+    resident.extend(b"\0" * DYN_CODE_MAX)
+    total = len(resident)
 
     header = bytearray(HEADER_SIZE)
     struct.pack_into("<II", header, HDR_MAGIC, HEADER_MAGIC, HEADER_VERSION)
@@ -319,6 +329,41 @@ def _encode_movw(rd, imm16):
 def _encode_movt(rd, imm16):
     hw1, hw2 = _encode_movw(rd, imm16)
     return (hw1 & ~0x80) | 0x80, hw2
+
+
+def build_app_package(code, title, desc, icon=None, spacing=None):
+    """Pack a raw app binary and its launcher metadata into one installable blob."""
+    if not isinstance(code, (bytes, bytearray)) or not code:
+        raise ValueError("app binary is empty")
+    if len(code) > DYN_CODE_MAX:
+        raise ValueError(f"app binary is too large (max {DYN_CODE_MAX} bytes)")
+    if icon is not None:
+        if not isinstance(icon, str) or len(icon) != 16:
+            raise ValueError("icon must be 16 hex digits")
+        try:
+            bytes.fromhex(icon)
+        except ValueError as exc:
+            raise ValueError("icon must be 16 hex digits") from exc
+    if spacing is None:
+        spacing = (TOOLS.parents[1] / "api/font_ce_spacing.bin").read_bytes()
+    entry = _catalog_entry({"title": title, "desc": desc, "icon": icon}, spacing)
+    return APP_MAGIC + struct.pack("<II", APP_VERSION, len(code)) + entry + bytes(code)
+
+
+def validate_app_package(data):
+    """Validate and return a packed single-app archive payload."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < APP_HEADER_SIZE:
+        raise ValueError("app package is truncated")
+    if bytes(data[:4]) != APP_MAGIC:
+        raise ValueError("app package magic does not match")
+    version, code_len = struct.unpack_from("<II", data, 4)
+    if version != APP_VERSION:
+        raise ValueError(f"unsupported app package version {version}")
+    if not 0 < code_len <= DYN_CODE_MAX:
+        raise ValueError(f"invalid app code length {code_len}")
+    if len(data) != APP_HEADER_SIZE + code_len:
+        raise ValueError("app package length does not match its header")
+    return bytes(data)
 
 
 def make_alloc_payload(template, total_size):

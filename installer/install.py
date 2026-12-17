@@ -2,6 +2,7 @@
 """rEVOluTIon installer for TI-84 Evo (OS 7.0.0.3996)."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import io
@@ -92,13 +93,16 @@ def load_evo_usb():
     return module
 
 
-try:
+evo_usb = None
+
+
+def init_usb_client() -> None:
+    global evo_usb
+    if evo_usb is not None:
+        return
     if platform.system() == "Windows":
         load_pyserial()
     evo_usb = load_evo_usb()
-except Exception as exc:
-    print(f"USB client unavailable: {exc}")
-    raise SystemExit(1)
 
 JAILBREAK = ROOT / "jailbreak"
 SUPPORTED_OS = evopack.SUPPORTED_OS
@@ -127,11 +131,8 @@ def _archive_url(name_tokens: bytes, action: str = "xfr") -> str:
     return f"hh01/xfr/var?name={enc}&type=15&memtarget=1&policy=1"
 
 
-def _source_container(name: str, source: str, tokens: bytes | None = None) -> bytes:
-    """Wrap a Python source AppVar in an indefinite-length CBOR container with trailing big-endian checksum."""
-    appvar = evo_usb.build_appvar(name.upper(), source)
-    if tokens is None:
-        tokens = _name_tokens(name)
+def _binary_container(data: bytes, tokens: bytes) -> bytes:
+    """Wrap arbitrary bytes in the type-15 CBOR container used for archive transfers."""
     body = b"\xbf"
     body += evo_usb.cbor_text("metaData") + b"\xbf"
     body += evo_usb.cbor_text("type") + evo_usb.cbor_uint(15)
@@ -140,11 +141,18 @@ def _source_container(name: str, source: str, tokens: bytes | None = None) -> by
     body += evo_usb.cbor_text("name") + evo_usb.cbor_bytes(tokens + b"\x00\x00")
     body += b"\xff"
     body += evo_usb.cbor_text("version") + evo_usb.cbor_uint(1)
-    body += evo_usb.cbor_text("size") + evo_usb.cbor_uint(len(appvar))
-    body += evo_usb.cbor_text("data") + evo_usb.cbor_bytes(appvar)
+    body += evo_usb.cbor_text("size") + evo_usb.cbor_uint(len(data))
+    body += evo_usb.cbor_text("data") + evo_usb.cbor_bytes(data)
     body += b"\xff"
     checksum = evo_usb.evo_checksum(body)
     return body + bytes([checksum >> 8, checksum & 0xFF])
+
+
+def _source_container(name: str, source: str, tokens: bytes | None = None) -> bytes:
+    appvar = evo_usb.build_appvar(name.upper(), source)
+    if tokens is None:
+        tokens = _name_tokens(name)
+    return _binary_container(appvar, tokens)
 
 
 def store_archive_container(name_tokens: bytes, container: bytes) -> None:
@@ -497,6 +505,7 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
         for name in EVO_CHUNK_NAMES:
             delete_archive_name(_name_tokens(name))
         delete_archive_name(_name_tokens(script_name))
+        delete_archive_name(PY2RAM_TOKENS)
         for mod, raw in modules:
             tokens = _name_tokens(mod)
             store_archive_container(tokens, raw)
@@ -527,7 +536,85 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
         raise InstallError(f"USB communication failed: {exc}") from exc
 
 
-def main() -> int:
+def _existing_app_slots() -> set[str]:
+    try:
+        entries = evo_usb.list_files()
+    except Exception as exc:
+        raise InstallError(f"could not read calculator directory: {exc}") from exc
+    return {
+        str(entry.get("name", "")).lower()
+        for entry in entries
+        if entry.get("type") == 15
+    }
+
+
+def _pick_app_slot(slot: str | None, existing: set[str] | None = None) -> str:
+    slots = evopack.APP_SLOTS
+    if slot:
+        name = slot.lower()
+        if len(name) == 1 and "a" <= name <= "p":
+            name = "evp" + name
+        if name not in slots:
+            raise InstallError("--slot must be one of evpa..evpp (or letter a-p)")
+        return name
+    if existing is None:
+        existing = _existing_app_slots()
+    for name in slots:
+        if name not in existing:
+            return name
+    raise InstallError("all EVOKER app slots are full; choose a slot with --slot")
+
+
+def install_app(app_file: str, title: str | None, desc: str | None,
+                icon: str | None, slot: str | None, ui: Progress) -> None:
+    path = Path(app_file)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise InstallError(f"could not read app file: {exc}") from exc
+    if raw.startswith(evopack.APP_MAGIC):
+        if title is not None or desc is not None or icon is not None:
+            raise InstallError("--title, --desc, and --icon cannot be used with a .evapp file")
+        try:
+            data = evopack.validate_app_package(raw)
+        except ValueError as exc:
+            raise InstallError(str(exc)) from exc
+    else:
+        if not title:
+            title = path.stem.replace("_", " ").upper() or "APP"
+        desc = desc or ""
+        try:
+            data = evopack.build_app_package(raw, title, desc, icon)
+        except ValueError as exc:
+            raise InstallError(str(exc)) from exc
+    name = _pick_app_slot(slot, None if slot else _existing_app_slots())
+    label = data[12:28].split(b"\0", 1)[0].decode("ascii", "replace")
+    tokens = _name_tokens(name)
+    try:
+        ui.begin(f"Installing {label} in archive slot {name}...")
+        delete_archive_name(tokens)
+        store_archive_container(tokens, _binary_container(data, tokens))
+        ui.done(f"Installed {label} ({len(data)} bytes)")
+    except InstallError:
+        raise
+    except Exception as exc:
+        raise InstallError(f"USB communication failed: {exc}") from exc
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Install rEVOluTIon or a single EVOKER app")
+    parser.add_argument("--app", metavar="FILE",
+                        help="install one app binary or .evapp file without rebuilding EVOKER")
+    parser.add_argument("--title", help="launcher title for a raw app binary (default: filename)")
+    parser.add_argument("--desc", help="launcher description for a raw app binary")
+    parser.add_argument("--icon", help="8x8 icon as 16 hex digits for a raw app binary")
+    parser.add_argument("--slot", help="archive app slot a-p (default: first free)")
+    args = parser.parse_args(argv)
+    try:
+        init_usb_client()
+    except Exception as exc:
+        print(f"USB client unavailable: {exc}")
+        return 1
     Color.init()
     interactive = interactive_session()
     if interactive:
@@ -562,6 +649,36 @@ def main() -> int:
             else:
                 print(f"\nUnsupported firmware. This installer needs OS {SUPPORTED_OS}. No changes were made.")
         return 1
+    if args.app:
+        if interactive:
+            hide_cursor()
+            clear_screen()
+            sys.stdout.write("\n".join(page_header("Installing app")) + "\n")
+            sys.stdout.flush()
+        ui = Progress(interactive)
+        try:
+            install_app(args.app, args.title, args.desc, args.icon, args.slot, ui)
+        except InstallError as exc:
+            if interactive:
+                show_cursor()
+                if ui.transient:
+                    sys.stdout.write("\r\x1b[2K")
+                sys.stdout.write("\n  " + red("Install failed: ") + str(exc) + "\n")
+                sys.stdout.flush()
+            else:
+                print(f"Install failed: {exc}")
+            return 1
+        if interactive:
+            show_cursor()
+            draw(page_header("Installed") + [
+                "  The app is saved in EVOKER's archive.",
+                "",
+                "  Open EVOKER from the HELP page of the home grid to see it.",
+            ])
+        else:
+            print("Open EVOKER from the HELP page of the home grid to see it.")
+        return 0
+
     try:
         package = evopack.load_package(JAILBREAK)
     except Exception as exc:

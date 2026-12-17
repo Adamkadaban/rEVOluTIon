@@ -30,7 +30,7 @@ git clone https://github.com/Adamkadaban/rEVOluTIon.git
 
 ## Choose your apps
 
-The installer lets you pick which of the ten built-in apps to install. Build from source only if you want to add your own app or create a custom package.
+The installer lets you pick which of the ten built-in apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
 
 Building from source requires an ARM C compiler (`arm-linux-gnueabihf-gcc` or `arm-none-eabi-gcc`) and the LLVM tools `ld.lld`, `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
 

@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "evoker" / "tools"))
 import evopack  # noqa: E402
 import mpypack  # noqa: E402
 
-ALLOC_TEMPLATE_SENTINEL = bytes.fromhex("46f60061c0f20001")
+ALLOC_TEMPLATE_SENTINEL = bytes.fromhex("47f28021c0f20001")
 MPY_REFERENCE = {
     0: (32, "dfc9bb46c1c74859be39f563c7f0270ceb35f225f3d9f6dc97cc196a76fe3984"),
     1: (33, "29c148ded8c64d6ef2126d3f1852536a6448f12e14f238d9688265bf4796b8ee"),
@@ -95,6 +95,8 @@ class ComposeTests(unittest.TestCase):
                 order = [app_id for app_id in ("alpha", "beta", "gamma") if app_id in selected]
                 self.assertLess(apps_start, min(icon_n, icon_s, meta, desc, rows, save, font))
                 self.assertEqual(len(resident) % 4, 0)
+                dyn_start = len(resident) - evopack.DYN_CODE_MAX
+                self.assertEqual(resident[dyn_start:], b"\0" * evopack.DYN_CODE_MAX)
 
                 offsets = struct.unpack_from(
                     f"<{count}I", resident, evopack.HEADER_OFF + evopack.HDR_APP_OFFSETS
@@ -212,6 +214,33 @@ class ComposeTests(unittest.TestCase):
         self.assertIsNotNone(alloc_match)
         alloc = base64.b64decode(alloc_match.group(1))
         self.assertEqual(alloc, evopack.make_alloc_payload((self.root / "alloc_payload.bin").read_bytes(), len(resident)))
+
+
+class AppPackageTests(unittest.TestCase):
+    def test_app_package_roundtrip_and_validation(self):
+        code = bytes(range(64))
+        blob = evopack.build_app_package(code, "MY APP", "A standalone app",
+                                         "0011223344556677")
+        self.assertTrue(blob.startswith(b"EVAP"))
+        self.assertEqual(evopack.validate_app_package(blob), blob)
+        version, code_len = struct.unpack_from("<II", blob, 4)
+        self.assertEqual((version, code_len), (evopack.APP_VERSION, len(code)))
+        self.assertEqual(blob[evopack.APP_HEADER_SIZE:], code)
+        self.assertEqual(blob[12:28].split(b"\0", 1)[0], b"MY APP")
+        with self.assertRaises(ValueError):
+            evopack.build_app_package(b"", "X", "")
+        with self.assertRaises(ValueError):
+            evopack.build_app_package(b"x" * (evopack.DYN_CODE_MAX + 1), "X", "")
+        with self.assertRaises(ValueError):
+            evopack.build_app_package(b"x", "X", "", "not-an-icon")
+        with self.assertRaises(ValueError):
+            evopack.build_app_package(b"x", "X", "", "00112233445566")
+        with self.assertRaises(ValueError):
+            evopack.validate_app_package(blob[:-1])
+        with self.assertRaises(ValueError):
+            evopack.validate_app_package(b"NOPE" + blob[4:])
+        with self.assertRaises(ValueError):
+            evopack.validate_app_package(blob[:10])
 
 
 class MpyTests(unittest.TestCase):

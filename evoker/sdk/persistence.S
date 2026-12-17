@@ -106,6 +106,25 @@ pram_loop:
     adds    r4, r4, #1
     cmp     r4, #26
     blo     pram_loop
+    @ evpa..evpp: archive-installed EVOKER apps
+    movw    r0, #0xE804
+    strh    r0, [sp, #0]
+    movw    r0, #0xE815
+    strh    r0, [sp, #2]
+    movw    r0, #0xE80F
+    strh    r0, [sp, #4]
+    movs    r4, #0
+pram2_loop:
+    movw    r0, #0xE800
+    add     r0, r0, r4
+    strh    r0, [sp, #6]
+    movs    r0, #0x11
+    mov     r1, sp
+    movs    r2, #8
+    bl      persist_remove_archive
+    adds    r4, r4, #1
+    cmp     r4, #16
+    blo     pram2_loop
     movs    r0, #0x11
     adr.w   r1, evosetup_tokens
     movs    r2, #16

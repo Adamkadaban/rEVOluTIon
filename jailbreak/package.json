@@ -3,12 +3,12 @@
   "os": "7.0.0.3996",
   "core": {
     "file": "core.bin",
-    "sha256": "2f881ff176b85c4d801f9de062bec77089b70316f914a8c3018d0959bb864b1f",
-    "size": 28160
+    "sha256": "aef37cd58205d9ea7b07836b9d4678bc343870b0bb1c585f150c33201c817f75",
+    "size": 29312
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "21cdeeee3ddf0c861a845dc917fb4a3dd054ed1bc3c382942256ff37b126f303",
+    "sha256": "14a1136a6ee1d85421f3f57cd3756532c5ef07fd1be3d416c9789686cf8af012",
     "size": 288
   },
   "assets": {

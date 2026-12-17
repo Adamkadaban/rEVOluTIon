@@ -199,6 +199,9 @@ def build_core(launcher_size):
     lines.append(f'    .org 0x{evopack.LAUNCHER_OFF:X}')
     lines.append('launcher_entry:')
     lines.append('    .incbin "evoker/build/launcher.bin"')
+    lines.append(f'    .org 0x{evopack.DYNAMIC_OFF:X}')
+    lines.append('    .p2align 2')
+    lines.append((RUNTIME / 'dynamic.S').read_text())
     lines.append(f'    .org 0x{evopack.HEADER_OFF:X}')
     lines.append('resident_header:')
     lines.append(f'    .space 0x{evopack.HEADER_SIZE:X}')
@@ -235,6 +238,7 @@ def build_core(launcher_size):
         'resident_header': evopack.HEADER_OFF,
         'app_catalog': evopack.CATALOG_OFF,
         'post_install': evopack.POST_INSTALL_OFF,
+        'dynamic_scan': evopack.DYNAMIC_OFF,
         'api_checkpoint': evopack.PERSIST_API_CHECKPOINT_OFF,
         'app_ptrs': evopack.APP_PTRS_OFF,
         'api_key_down': evopack.KEY_DOWN_OFF,

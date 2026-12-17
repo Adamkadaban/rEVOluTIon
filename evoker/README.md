@@ -3,15 +3,17 @@
 Evoker is the native launcher and runtime used by rEVOluTIon.
 
 - `launcher/launcher.c`: EVOKER app list, About and Uninstall screens.
-- `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `save_ps.S`, `key_down.S`:
-  runtime entry, AppAPI wrappers, drawing helpers, archive persistence,
-  Protected Storage save slots, and held-key checks.
+- `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `dynamic.S`, `save_ps.S`,
+  `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
+  persistence, installable archive apps, Protected Storage save slots, and
+  held-key checks.
 - `proto/icon_n.bin`, `proto/icon_s.bin`: normal and selected home tile icons.
 - `tools/build_all.py`: builds the launcher, selected apps, resident core,
   and installer package into `jailbreak/`.
 - `tools/evopack.py`: composes a resident image for the selected apps from
   the prebuilt core and app artifacts, and builds the installer payload.
 - `tools/new_app.py`: scaffolds a new app under `apps/<name>/<name>.c`.
+- `tools/pack_app.py`: packs a compiled app into one `.evapp` file for single-app install.
 
 The SDK headers, font tables, linker script, and standalone app build script are
 in `api/`. Bundled apps are in `apps/`. `apps/apps.json` is the source manifest

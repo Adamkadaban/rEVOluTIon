@@ -3,7 +3,8 @@
     .text
 
 .equ HEADER_OFF, 0x2500
-.equ PERSIST_OFF, 0x2A00
+.equ CATALOG_OFF, 0x2580
+.equ PERSIST_OFF, 0x2E80
 .equ PERSIST_API_CHECKPOINT_OFF, PERSIST_OFF + 0x560
 .equ APP_PTRS_OFF, PERSIST_OFF + 0x3F00
 .equ KEY_DOWN_OFF, PERSIST_OFF + 0x3F40
@@ -42,6 +43,8 @@ event_entry:
     str     r0, [r4]
     str     r0, [r4, #4]
     adr.w   r4, rt_save_loaded
+    str     r0, [r4]
+    adr.w   r4, rt_dyn_active
     str     r0, [r4]
     @ Drop any cached buffer handle/pointer from a previous session.
     adr.w   r4, rt_bb_handle
@@ -188,6 +191,7 @@ ri_set_fb:
     add     r2, r4, r2
     orr     r2, r2, #1
     str     r2, [r1, #128]
+    bl      dynamic_scan
     pop     {r4-r6, pc}
 
 @ ---------------------------------------------------------------------------
@@ -304,25 +308,44 @@ gt_no_m:
     pop     {r4, r5, r6, pc}
 
 api_run_app:
-    push    {r4, lr}              @ nested C app also expects aligned SP
+    push    {r3-r7, lr}
+    mov     r4, r0                 @ requested app index
     adr.w   r12, start
     movw    r3, #:lower16:HEADER_OFF
+    movt    r3, #:upper16:HEADER_OFF
     add     r3, r12, r3
-    ldr     r3, [r3, #HDR_APP_COUNT]
-    cmp     r0, r3
-    bhs     ra_fail
+    ldr     r5, [r3, #HDR_APP_COUNT] @ built-in count
+    cmp     r4, r5
+    bhs     ra_dynamic
     movw    r3, #:lower16:APP_PTRS_OFF
     movt    r3, #:upper16:APP_PTRS_OFF
     add     r12, r12, r3
-    ldr     r1, [r12, r0, lsl #2]
+    ldr     r1, [r12, r4, lsl #2]
     cbz     r1, ra_fail
     adr.w   r0, api_table
     blx     r1
     b       ra_done
+ra_dynamic:
+    subs    r4, r4, r5             @ dynamic index
+    adr.w   r2, rt_dyn_count
+    ldr     r2, [r2]
+    cmp     r4, r2
+    bhs     ra_fail
+    adr.w   r12, start
+    movw    r3, #:lower16:CATALOG_OFF
+    movt    r3, #:upper16:CATALOG_OFF
+    add     r12, r12, r3
+    adds    r0, r4, r5             @ catalog index
+    add     r0, r0, r0, lsl #3    @ *9
+    lsls    r0, r0, #3            @ *72
+    add     r12, r12, r0
+    ldrb    r0, [r12, #65]         @ archive slot stored in catalog pad
+    bl      dynamic_run_slot
+    b       ra_done
 ra_fail:
     movs    r0, #0
 ra_done:
-    pop     {r4, pc}
+    pop     {r3-r7, pc}
 
     .p2align 1
 fill_round:
@@ -614,6 +637,10 @@ rt_hold_key:
 rt_hold_at:
     .space  4
 rt_save_loaded:                   @ 0xFEC (RT_SAVE_LOADED_OFF in save_ps.S): bits 0..3 = slot cached
+    .space  4
+rt_dyn_count:                     @ 0xFF0 (hardcoded in dynamic.S): archive apps found
+    .space  4
+rt_dyn_active:                    @ 0xFF4 (hardcoded in dynamic.S): dynamic app running
     .space  4
 
 @ ---------------------------------------------------------------------------

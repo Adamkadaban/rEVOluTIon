@@ -18,14 +18,14 @@
 #define LAYOUT_API_TABLE_OFF 0xF00
 #define LAYOUT_CATALOG_OFF 0x2580
 #define LAYOUT_CATALOG_ENTRY_SIZE 72
-#define LAYOUT_MAX_APPS 16
+#define LAYOUT_MAX_APPS 32
 
 typedef struct {
     char name[16];
     char desc[40];
     u8 scale;
     u8 icon[8];
-    u8 pad[7];
+    u8 pad[7]; /* pad[0]: archive slot for dynamic apps */
 } AppCatalogEntry;
 typedef char evo_catalog_entry_size_check[
     (sizeof(AppCatalogEntry) == LAYOUT_CATALOG_ENTRY_SIZE) ? 1 : -1];

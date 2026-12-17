@@ -2,7 +2,7 @@
 @ Each slot is stored in a Protected Storage object in flash. The cache is
 @ reloaded from PS on each EVOKER session so stale RAM data is not authoritative.
 @ Keep these offsets in sync with runtime.S and evopack.py.
-.equ SAVE_PS_OFF, 0x6980
+.equ SAVE_PS_OFF, 0x6E00
 .equ RT_SAVE_AREA_OFF, 0xFCC
 .equ RT_SAVE_LOADED_OFF, 0xFEC
 @ 64-bit PS UIDs: high="RVO1", low="SAV\0" + (slot + 1) -> slots 0..3 use SAV\x01..SAV\x04.
