@@ -458,101 +458,6 @@ tw_done:
     pop     {r4, r5}
     bx      lr
 
-@ save slots: 4 * (4-byte length + 256 data) at rt_save_area
-@ Resolve slot to r0; retain arena base in r3 for buffer checks.
-save_lookup:
-    cmp     r0, #4
-    bhs     ss_zero
-    adr.w   r3, rt_save_area
-    ldr     r3, [r3]
-    cbz     r3, ss_zero
-    movw    r12, #0x0104
-    mla     r0, r0, r12, r3
-    bx      lr
-ss_zero:
-    movs    r0, #0
-    bx      lr
-
-api_save_size:
-    push    {r4, lr}
-    bl      save_lookup
-    cbz     r0, ss_ret
-    ldr     r0, [r0]
-    cmp     r0, #256
-    bls     ss_ret
-    movs    r0, #0
-ss_ret:
-    pop     {r4, pc}
-
-api_save_write:
-    push    {r4-r6, lr}
-    cmp     r2, #256
-    bhi     save_bad_buffer
-    bl      save_lookup
-    cbz     r0, save_bad_buffer
-    mov     r4, r0
-    cmp     r2, #0
-    beq     sw_commit
-    bl      save_check_buffer
-    cbz     r0, save_bad_buffer
-    movs    r0, #0
-    str     r0, [r4]              @ mark empty while bytes are copied
-    adds    r0, r4, #4
-    bl      save_move
-sw_commit:
-    str     r2, [r4]              @ publish length only after data is complete
-    movs    r0, #0
-    pop     {r4-r6, pc}
-save_bad_buffer:
-    movs    r0, #0
-    subs    r0, r0, #1
-    pop     {r4-r6, pc}
-
-api_save_read:
-    push    {r4-r6, lr}
-    bl      save_lookup
-    cmp     r0, #0
-    beq     save_bad_buffer
-    adds    r5, r0, #4
-    ldr     r0, [r0]
-    cmp     r0, #256
-    bhi     save_bad_buffer
-    cmp     r2, r0
-    bls     sr_use
-    mov     r2, r0
-sr_use:
-    cbz     r2, sr_done
-    mov     r4, r0                @ return stored length, not copied count
-    bl      save_check_buffer
-    cmp     r0, #0
-    beq     save_bad_buffer
-    mov     r0, r1
-    mov     r1, r5
-    bl      save_move
-    mov     r0, r4
-sr_done:
-    pop     {r4-r6, pc}
-
-@ memmove for nonempty spans; preserve r2 (write's pending length).
-save_move:
-    mov     r3, r2
-    cmp     r0, r1
-    bls     sm_forward
-    add     r0, r2
-    add     r1, r2
-sm_back:
-    ldrb    r12, [r1, #-1]!
-    strb    r12, [r0, #-1]!
-    subs    r3, #1
-    bne     sm_back
-    bx      lr
-sm_forward:
-    ldrb    r12, [r1], #1
-    strb    r12, [r0], #1
-    subs    r3, #1
-    bne     sm_forward
-    bx      lr
-
 @ RTC wall-clock set (FTRTC011 write registers + COUNTER_LOAD).
 api_set_time:
     push    {r4, r5, r6, lr}
@@ -584,15 +489,7 @@ api_uninstall:
     pop     {r4, pc}
 
 api_ensure_persistent:
-    @ A pending 2nd+ON unwind must not perform an extra save; the stock OS
-    @ power path will handle checkpointing after we return to its pump.
-    adr.w   r1, rt_power_request
-    ldr     r0, [r1]
-    cbnz    r0, aep_power
-    push    {r4, lr}
-    bl      persist_ensure_checkpoint
-    pop     {r4, pc}
-aep_power:
+    @ Snapshot persistence has been removed; nothing to save.
     movs    r0, #1
     bx      lr
 
@@ -718,14 +615,11 @@ pi_apps_done:
     movt    r1, #0x200A
     movs    r0, #0
     strb    r0, [r1]
-    @ install persistence hooks / fake mode descriptor / table copy
-    movw    r3, #:lower16:PERSIST_INSTALL_HOOKS_OFF
-    movt    r3, #:upper16:PERSIST_INSTALL_HOOKS_OFF
-    add     r3, r6, r3
-    orr     r3, r3, #1
-    blx     r3
     @ install title override
     bl      persist_install_title
+    @ keep EVOSETUP/EVOA..EVOZ and PY2RAM archived for the next post-reboot launch
+    bl      persist_rearchive_ram
+    bl      persist_recreate_py2ram
     @ success marker
     movs    r0, #0x5A
     adr.w   r1, rt_install_mark
@@ -737,29 +631,6 @@ pi_apps_done:
 pi_name:
     .asciz  "Evoker"
     .p2align 2
-
-@ r1 buffer, r2 nonzero copied count, r3 arena. Reject NULL, wrapped
-@ ranges and spans touching any of the four private length words.
-save_check_buffer:
-    cbz     r1, sc_bad
-    adds    r0, r1, r2
-    bcs     sc_bad
-    movs    r12, #4
-sc_next:
-    cmp     r0, r3
-    bls     sc_ok
-    adds    r3, #4
-    cmp     r1, r3
-    blo     sc_bad
-    add     r3, #256
-    subs    r12, #1
-    bne     sc_next
-sc_ok:
-    movs    r0, #1
-    bx      lr
-sc_bad:
-    movs    r0, #0
-    bx      lr
 
 api_poll_key:
     b       read_key

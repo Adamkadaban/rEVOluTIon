@@ -43,14 +43,14 @@ typedef struct AppAPI {
                         int transparent);               /* 80: RGB565 sprite; transparent=-1 opaque */
     void (*draw_text_bg)(int x, int y, const char *s, u16 fg, u16 bg, int scale); /* 84 */
     u32  (*text_width)(const char *s, int scale);       /* 88: sum of CE glyph advances * scale */
-    int  (*save_write)(int slot, const void *data, u32 len); /* 92: slots 0..3, <=256 B; 0 ok, <0 err */
+    int  (*save_write)(int slot, const void *data, u32 len); /* 92: slots 0..3, <=256 B, persisted in PS; 0 ok, <0 err */
     int  (*save_read)(int slot, void *data, u32 len);   /* 96: copy at most len; return stored length, <0 err */
     u32  (*save_size)(int slot);                        /* 100: stored length, 0 empty */
     u32  api_version;                                   /* 104: version supplied by runtime */
-    int  (*checkpoint)(void);                           /* 108: save heap checkpoint (diagnostic) */
+    int  (*checkpoint)(void);                           /* 108: legacy no-op, returns 0 */
     int  (*set_time)(u32 hour, u32 minute);             /* 112: set RTC hh/mm, 0 ok or <0 invalid */
-    void (*uninstall)(void);                            /* 116: remove tile, hooks and snapshot */
-    int  (*ensure_persistent)(void);                    /* 120: create initial snapshot if absent */
+    void (*uninstall)(void);                            /* 116: remove tile, saved data, archive copies */
+    int  (*ensure_persistent)(void);                    /* 120: legacy no-op, returns 1 */
     void (*present_rows)(u32 first, u32 rows);           /* 124 */
     int  (*key_down)(u16 key);                           /* 128 */
 } AppAPI;

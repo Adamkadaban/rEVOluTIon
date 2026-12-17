@@ -18,7 +18,7 @@ Requires an ARM GCC (`arm-linux-gnueabihf-gcc` or `arm-none-eabi-gcc`), `ld.lld`
     cd api
     ./build_app.sh template/app_template.c myapp.bin
 
-An app exports `app_main(AppAPI *api)` using the `EVO_ENTRY` macro. Avoid libc, floating point, and large stack arrays. Return when the user presses CLEAR. Call `api->present()` after drawing a frame. API v5 adds `api->key_down(key)` for held-key checks; check `api_version >= 5` before using it.
+An app exports `app_main(AppAPI *api)` using the `EVO_ENTRY` macro. Avoid libc, floating point, and large stack arrays. Return when the user presses CLEAR. Call `api->present()` after drawing a frame. Save slots (`save_write`/`save_read`/`save_size`, 4 slots of up to 256 bytes) are backed by Protected Storage and persist across reboots automatically. API v5 adds `api->key_down(key)` for held-key checks; check `api_version >= 5` before using it.
 
 See the comments in `evo_api.h` and `evo_lib.h` for available functions. Working examples are in `../apps`.
 

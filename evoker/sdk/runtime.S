@@ -4,10 +4,12 @@
 
 .equ HEADER_OFF, 0x2500
 .equ PERSIST_OFF, 0x2A00
-.equ PERSIST_INSTALL_HOOKS_OFF, PERSIST_OFF + 0x220
 .equ PERSIST_API_CHECKPOINT_OFF, PERSIST_OFF + 0x560
 .equ APP_PTRS_OFF, PERSIST_OFF + 0x3F00
 .equ KEY_DOWN_OFF, PERSIST_OFF + 0x3F40
+.equ SAVE_PS_OFF, PERSIST_OFF + 0x3F80
+.equ SAVE_PS_WRITE_OFF, SAVE_PS_OFF + 0x08
+.equ SAVE_PS_READ_OFF, SAVE_PS_OFF + 0x10
 
 .equ HDR_MAGIC, 0
 .equ HDR_VERSION, 4
@@ -34,12 +36,14 @@ event_entry:
     ldrb    r3, [r0, #1]
     cmp     r3, #1
     bne     ev_other
-    @ Clear per-session input/power state (restored snapshots may contain stale words).
+    @ Clear per-session input/power state and save cache.
     adr.w   r4, rt_power_request
     movs    r0, #0
     str     r0, [r4]
     str     r0, [r4, #4]
-    @ A restored snapshot's cached buffer handle/pointer is not ours to use.
+    adr.w   r4, rt_save_loaded
+    str     r0, [r4]
+    @ Drop any cached buffer handle/pointer from a previous session.
     adr.w   r4, rt_bb_handle
     movs    r0, #0
     str     r0, [r4]
@@ -152,9 +156,22 @@ ri_set_fb:
     api_slot api_draw_sprite, 80
     api_slot api_draw_text_bg, 84
     api_slot api_text_width, 88
-    api_slot api_save_write, 92
-    api_slot api_save_read, 96
-    api_slot api_save_size, 100
+    @ Save API trampolines (save_ps.S): 100=save_size, 92=save_write, 96=save_read
+    movw    r2, #:lower16:SAVE_PS_OFF
+    movt    r2, #:upper16:SAVE_PS_OFF
+    add     r2, r4, r2
+    orr     r2, r2, #1
+    str     r2, [r1, #100]        @ save_size
+    movw    r2, #:lower16:SAVE_PS_WRITE_OFF
+    movt    r2, #:upper16:SAVE_PS_WRITE_OFF
+    add     r2, r4, r2
+    orr     r2, r2, #1
+    str     r2, [r1, #92]         @ save_write
+    movw    r2, #:lower16:SAVE_PS_READ_OFF
+    movt    r2, #:upper16:SAVE_PS_READ_OFF
+    add     r2, r4, r2
+    orr     r2, r2, #1
+    str     r2, [r1, #96]         @ save_read
     movs    r0, #5
     str     r0, [r1, #104]
     movw    r2, #:lower16:PERSIST_API_CHECKPOINT_OFF
@@ -580,7 +597,7 @@ rt_bb_handle:
     .space  4
 rt_bb_ptr:
     .space  4
-rt_save_area:
+rt_save_area:                     @ 0xFCC (hardcoded as RT_SAVE_AREA_OFF in save_ps.S)
     .space  4
 rt_font_spacing:
     .space  4
@@ -595,6 +612,8 @@ rt_2nd_sticky:
 rt_hold_key:
     .space  4
 rt_hold_at:
+    .space  4
+rt_save_loaded:                   @ 0xFEC (RT_SAVE_LOADED_OFF in save_ps.S): bits 0..3 = slot cached
     .space  4
 
 @ ---------------------------------------------------------------------------

@@ -103,11 +103,59 @@ except Exception as exc:
 JAILBREAK = ROOT / "jailbreak"
 SUPPORTED_OS = evopack.SUPPORTED_OS
 
-KEY = {
-    "clear": 15,
-    "f5": 49,
-}
 EVO_CHUNK_NAMES = [f"evo{chr(ord('a') + i)}" for i in range(26)]
+
+# Little-endian 16-bit Evo name tokens for "PY2RAM" ('2' is 0xE403, outside a..z).
+PY2RAM_TOKENS = bytes.fromhex("0fe818e803e411e800e80ce8")
+
+
+def _name_tokens(name: str) -> bytes:
+    """Encode an ASCII letter name as little-endian Evo tokens (a..z -> 0xE800..0xE819)."""
+    out = bytearray()
+    for c in name.lower():
+        if not ("a" <= c <= "z"):
+            raise ValueError(f"unsupported archive name: {name}")
+        out += bytes([ord(c) - ord("a"), 0xE8])
+    return bytes(out)
+
+
+def _archive_url(name_tokens: bytes, action: str = "xfr") -> str:
+    """Build a USB transfer/delete URL for an archived Python AppVar (type=15, memtarget=1, policy=1 overwrite)."""
+    enc = evo_usb.url_encode_name_bytes(name_tokens + b"\x00\x00")
+    if action == "del":
+        return f"hh01/del/var?name={enc}&type=15"
+    return f"hh01/xfr/var?name={enc}&type=15&memtarget=1&policy=1"
+
+
+def _source_container(name: str, source: str, tokens: bytes | None = None) -> bytes:
+    """Wrap a Python source AppVar in an indefinite-length CBOR container with trailing big-endian checksum."""
+    appvar = evo_usb.build_appvar(name.upper(), source)
+    if tokens is None:
+        tokens = _name_tokens(name)
+    body = b"\xbf"
+    body += evo_usb.cbor_text("metaData") + b"\xbf"
+    body += evo_usb.cbor_text("type") + evo_usb.cbor_uint(15)
+    body += evo_usb.cbor_text("version") + evo_usb.cbor_uint(1)
+    body += evo_usb.cbor_text("flags") + evo_usb.cbor_uint(0)
+    body += evo_usb.cbor_text("name") + evo_usb.cbor_bytes(tokens + b"\x00\x00")
+    body += b"\xff"
+    body += evo_usb.cbor_text("version") + evo_usb.cbor_uint(1)
+    body += evo_usb.cbor_text("size") + evo_usb.cbor_uint(len(appvar))
+    body += evo_usb.cbor_text("data") + evo_usb.cbor_bytes(appvar)
+    body += b"\xff"
+    checksum = evo_usb.evo_checksum(body)
+    return body + bytes([checksum >> 8, checksum & 0xFF])
+
+
+def store_archive_container(name_tokens: bytes, container: bytes) -> None:
+    evo_usb._put_request(_archive_url(name_tokens, "xfr"), container)
+
+
+def delete_archive_name(name_tokens: bytes) -> None:
+    try:
+        evo_usb._put_request(_archive_url(name_tokens, "del"), b"\x00")
+    except Exception:
+        pass
 
 
 class InstallError(RuntimeError):
@@ -272,8 +320,9 @@ def warning_page(os_version):
             lines += [
                 "  " + bold("Found TI-84 Evo") + "  " + dim("OS " + os_version),
                 "",
-                "  This uses an exploit to load EVOKER into RAM and save it in a",
-                "  snapshot. It is not affiliated with Texas Instruments.",
+                "  This uses an exploit to load EVOKER into RAM. EVOKER is kept in the",
+                "  archive so you can run EVOSETUP again after a reboot. It is not",
+                "  affiliated with Texas Instruments.",
                 "  Back up important files first. Use at your own risk.",
                 "",
                 "  " + cyan(">") + f" [{'x' if accepted else ' '}] I understand and accept responsibility",
@@ -405,44 +454,6 @@ class Progress:
             hide_cursor()
 
 
-def press(usb, key: str, delay: float = 0.35) -> None:
-    usb.send_scancode(KEY[key])
-    time.sleep(delay)
-
-
-def stage_appvar_bytes(name: str, raw: bytes) -> None:
-    if len(raw) < 3:
-        raise InstallError(f"installer payload is truncated: {name}")
-    body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
-    if evo_usb.evo_checksum(body) != checksum:
-        raise InstallError(f"installer payload checksum failed: {name}")
-    outer = evo_usb.cbor_loads(body)
-    if not isinstance(outer, dict) or outer.get("metaData", {}).get("type") != 15:
-        raise InstallError(f"unexpected installer payload: {name}")
-    url = (
-        "hh01/xfr/var?name=" + evo_usb.url_encode_name(name)
-        + "&type=15&memtarget=0&policy=1"
-    )
-    evo_usb._put_request(url, body)
-
-
-def stage_script(name: str, source: str) -> None:
-    payload = evo_usb.build_payload(name, source)
-    url = (
-        "hh01/xfr/var?name=" + evo_usb.url_encode_name(name)
-        + "&type=15&memtarget=0&policy=1"
-    )
-    evo_usb._put_request(url, payload)
-
-
-def delete_direct(name: str, type_id: int = 15) -> None:
-    try:
-        url = f"hh01/del/var?name={evo_usb.url_encode_name(name)}&type={type_id}"
-        evo_usb._put_request(url, b"\x00")
-    except Exception:
-        pass
-
-
 def select_apps_cli(apps):
     chosen = [True] * len(apps)
     print("\nChoose apps for EVOKER:")
@@ -482,37 +493,34 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
     except Exception as exc:
         raise InstallError(f"Could not prepare installer payload: {exc}") from exc
     try:
-        ui.begin("Preparing installer payload...")
-        ui.done(f"Prepared installer payload ({len(resident)} bytes, {len(modules)} modules)")
-
-        ui.ask("Make sure the calculator is awake and on the home grid. Press Enter here when ready.")
-        ui.begin("Uploading installer...")
+        ui.begin("Storing EVOKER in archive...")
         for name in EVO_CHUNK_NAMES:
-            delete_direct(name)
-        delete_direct(script_name)
+            delete_archive_name(_name_tokens(name))
+        delete_archive_name(_name_tokens(script_name))
         for mod, raw in modules:
-            stage_appvar_bytes(mod, raw)
-        stage_script(script_name, source)
-        ui.done("Uploaded installer")
+            tokens = _name_tokens(mod)
+            store_archive_container(tokens, raw)
+        store_archive_container(
+            _name_tokens(script_name),
+            _source_container(script_name, source),
+        )
+        # PY2RAM tells the Python File Manager which archived scripts/modules to
+        # copy into RAM on open (it consumes PY2RAM; post_install recreates it).
+        py2ram_source = "".join(
+            f"#{name}\r\n" for name in [script_name.upper()] + [m.upper() for m, _ in modules]
+        )
+        store_archive_container(
+            PY2RAM_TOKENS,
+            _source_container("PY2RAM", py2ram_source, PY2RAM_TOKENS),
+        )
+        ui.done(f"Stored EVOKER and {len(modules)} data module(s) in archive")
 
-        ui.ask("On the calculator, run EVOSETUP from Python. Press Enter here when it has finished and you are back on the home grid.")
+        ui.ask(
+            "On the calculator, open PRGM > 2: Python App, select EVOSETUP, "
+            "and press Enter to run it. Press Enter here once it finishes and "
+            "you are back on the home grid."
+        )
         ui.done("EVOKER installer finished")
-
-        ui.ask("On the calculator's homescreen, open the EVOKER app. If EVOKER is not there, stop and rerun the installer. Press Enter here after EVOKER is open.")
-        ui.begin("Saving the boot snapshot...")
-        press(evo_usb, "clear", 8.0)
-        ui.done("Saved the boot snapshot")
-
-        ui.begin("Cleaning up temporary files...")
-        for name in EVO_CHUNK_NAMES:
-            delete_direct(name)
-        delete_direct(script_name)
-        ui.done("Cleaned up temporary files")
-
-        ui.ask("On the calculator, open EVOKER again. Press Enter here after EVOKER is open.")
-        ui.begin("Refreshing the saved snapshot...")
-        press(evo_usb, "f5", 16.0)
-        ui.done("Refreshed the saved snapshot")
     except InstallError:
         raise
     except Exception as exc:
@@ -592,13 +600,14 @@ def main() -> int:
                 return 1
             show_cursor()
             draw(page_header("Installed") + [
-                "  EVOKER is installed and the boot snapshot is saved.",
+                "  EVOKER is installed for this session.",
                 "",
                 "  Open EVOKER from the HELP page of the home grid.",
-                "  If the calculator ends on another screen after the refresh, press the Home key (ON).",
+                "  After a reboot, open PRGM > 2: Python App, run EVOSETUP,",
+                "  then open EVOKER from the HELP page again.",
                 "",
-                "  " + dim("Recovery: turn off, hold ALPHA + E + ENTER, press ON while holding,"),
-                "  " + dim("then choose Reset, Erase Scratch only."),
+                "  " + dim("Recovery: reboot to return to stock. If stuck, hold ALPHA + E + ENTER,"),
+                "  " + dim("press ON while holding, then choose Reset, Erase Scratch only."),
             ])
             return 0
         except KeyboardInterrupt:
@@ -607,9 +616,9 @@ def main() -> int:
             return 130
 
     print(
-        "\nThis uses an exploit to load EVOKER into RAM and save it in a snapshot.\n"
-        "It is not affiliated with Texas Instruments. Back up important files first.\n"
-        "Use at your own risk."
+        "\nThis uses an exploit to load EVOKER into RAM. EVOKER is kept in the archive\n"
+        "so you can run EVOSETUP again after a reboot. It is not affiliated with\n"
+        "Texas Instruments. Back up important files first. Use at your own risk."
     )
     accept = input('\nType "I AGREE" to continue: ').strip().lower()
     if accept != "i agree":
@@ -629,9 +638,9 @@ def main() -> int:
         print("If the calculator is not back on the home grid, press 2nd, Mode, Enter.")
         return 1
     print(
-        "\nDone! EVOKER is installed and the boot snapshot is saved.\n"
+        "\nDone! EVOKER is installed for this session.\n"
         "You can open EVOKER from the HELP page of the home grid.\n"
-        "If the calculator is not back on the home grid, press 2nd, Mode, Enter."
+        "After a reboot, open PRGM > 2: Python App and run EVOSETUP again."
     )
     return 0
 

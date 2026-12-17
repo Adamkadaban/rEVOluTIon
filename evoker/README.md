@@ -3,8 +3,9 @@
 Evoker is the native launcher and runtime used by rEVOluTIon.
 
 - `launcher/launcher.c`: EVOKER app list, About and Uninstall screens.
-- `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`: runtime entry, AppAPI
-  wrappers, drawing helpers, snapshot and persistence support.
+- `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `save_ps.S`, `key_down.S`:
+  runtime entry, AppAPI wrappers, drawing helpers, archive persistence,
+  Protected Storage save slots, and held-key checks.
 - `proto/icon_n.bin`, `proto/icon_s.bin`: normal and selected home tile icons.
 - `tools/build_all.py`: builds the launcher, selected apps, resident core,
   and installer package into `jailbreak/`.

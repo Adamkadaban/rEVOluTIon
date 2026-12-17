@@ -214,6 +214,8 @@ def build_core(launcher_size):
     lines.append(f'    .org 0x{evopack.KEY_DOWN_OFF:X}')
     lines.append('    .p2align 2')
     lines.append((RUNTIME / 'key_down.S').read_text())
+    lines.append(f'    .org 0x{evopack.SAVE_PS_OFF:X}')
+    lines.append((RUNTIME / 'save_ps.S').read_text())
     resident_s = BUILD / 'resident_core.S'
     resident_s.write_text('\n'.join(lines) + '\n')
     run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb', '-c', str(resident_s),
@@ -233,10 +235,13 @@ def build_core(launcher_size):
         'resident_header': evopack.HEADER_OFF,
         'app_catalog': evopack.CATALOG_OFF,
         'post_install': evopack.POST_INSTALL_OFF,
-        'persist_install_hooks': evopack.PERSIST_INSTALL_HOOKS_OFF,
         'api_checkpoint': evopack.PERSIST_API_CHECKPOINT_OFF,
         'app_ptrs': evopack.APP_PTRS_OFF,
         'api_key_down': evopack.KEY_DOWN_OFF,
+        'save_ps_block': evopack.SAVE_PS_OFF,
+        'api_save_size_tramp': evopack.SAVE_PS_OFF,
+        'api_save_write_tramp': evopack.SAVE_PS_OFF + 8,
+        'api_save_read_tramp': evopack.SAVE_PS_OFF + 0x10,
     }
     for name, expect in checks.items():
         got = sym_offset(name)

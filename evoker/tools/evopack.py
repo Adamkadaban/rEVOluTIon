@@ -2,10 +2,10 @@
 """Assemble an EVOKER resident image from prebuilt core and app binaries.
 
 The resident layout is fixed up to APPS_START (runtime, launcher, header,
-catalog, persistence block). evopack appends only the selected app binaries
-and trailing display/save regions, then patches the fixed header in the core.
-This lets the installer omit unselected apps without needing an ARM toolchain
-or MicroPython mpy-cross.
+catalog, persistence/save block). evopack appends only the selected app
+binaries and trailing display/save-cache regions, then patches the fixed
+header in the core. This lets the installer omit unselected apps without
+needing an ARM toolchain or MicroPython mpy-cross.
 """
 from __future__ import annotations
 
@@ -35,13 +35,13 @@ HEADER_SIZE = 0x80
 CATALOG_OFF = 0x2580
 CATALOG_ENTRY_SIZE = 72
 CATALOG_SIZE = MAX_APPS * CATALOG_ENTRY_SIZE
-PERSIST_OFF = 0x2A00
+PERSIST_OFF = 0x2A00                # persistence.S (archive/title/uninstall) + title table
 PERSIST_SIZE = 0x4400
 APPS_START = 0x6E00
-PERSIST_INSTALL_HOOKS_OFF = PERSIST_OFF + 0x220
-PERSIST_API_CHECKPOINT_OFF = PERSIST_OFF + 0x560
-APP_PTRS_OFF = PERSIST_OFF + 0x3F00
-KEY_DOWN_OFF = PERSIST_OFF + 0x3F40
+PERSIST_API_CHECKPOINT_OFF = PERSIST_OFF + 0x560   # legacy no-op api_checkpoint
+APP_PTRS_OFF = PERSIST_OFF + 0x3F00                # relocated app entry pointers
+KEY_DOWN_OFF = PERSIST_OFF + 0x3F40                # key_down.S (held-key check)
+SAVE_PS_OFF = PERSIST_OFF + 0x3F80                 # save_ps.S (Protected Storage save slots)
 if HEADER_OFF + HEADER_SIZE != CATALOG_OFF:
     raise RuntimeError("layout error: header/catalog mismatch")
 if CATALOG_OFF + CATALOG_SIZE != PERSIST_OFF:

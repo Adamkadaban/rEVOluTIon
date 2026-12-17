@@ -20,6 +20,8 @@ Supported firmware: OS 7.0.0.3996. OS 7.1 is not supported yet.
 5. Follow the on-screen prompts to choose your apps and install EVOKER.
 6. Open EVOKER from the HELP page of the home grid.
 
+After a reboot, open PRGM > 2: Python App and run EVOSETUP to restore EVOKER.
+
 If you prefer to build from source, clone the repository instead of downloading the release ZIP:
 
 ```bash
@@ -44,7 +46,7 @@ To make your own app, see the [SDK guide](api/README.md) and `evoker/tools/new_a
 
 ## Recovery
 
-If the calculator gets stuck, turn it off, hold ALPHA + E + ENTER, and press ON while holding all three. In the Engineering menu, go to Reset and select only Erase Scratch. Do not select Erase OS and Apps or Reset Archive.
+Rebooting returns the calculator to stock. If it gets stuck, turn it off, hold ALPHA + E + ENTER, and press ON while holding all three. In the Engineering menu, go to Reset and select only Erase Scratch. Do not select Erase OS and Apps or Reset Archive.
 
 ## License
 

@@ -1,368 +1,11 @@
 @ ---------------------------------------------------------------------------
-@ EVOKER persistence support: boot callback, save trampoline, checkpoint.
-@ This block lives at the end of the resident allocation.  It is copied into
-@ the OS heap arena and therefore restored with the resident on startup.
-@ Layout relative to the block start:
-@   0x000 fake_desc (16)
-@   0x010 table_copy (128 words)
-@   0x210 persist_mode_obj (4), persist_orig45 (4), persist_state (8)
-@   0x220 persist_install_hooks (fixed entry point used by post_install)
+@ Snapshot-free EVOKER support: title override, archive persistence
+@ (EVOSETUP/EVOA..EVOZ + PY2RAM regeneration), uninstall cleanup, and the
+@ legacy api_checkpoint no-op stub (fixed at persist_state + 0x560).
+@ The Scratch heap snapshot, boot hook, and save trampoline have been removed.
 @ ---------------------------------------------------------------------------
-fake_desc:
-    .word   0x00585A67          @ name pointer "QuickAccessHS"
-    .word   0x0000EC08          @ benign mode code
-    .word   0x00000000          @ callback filled at install
-    .word   0x08FF0101          @ flags from stock QuickAccess record
-table_copy:
-    .space  0x200               @ 128 board service pointers
-persist_mode_obj:
-    .space  4
-persist_orig45:
-    .space  4
 persist_state:
-    .space  8
-
-@ ---------------------------------------------------------------------------
-@ Install/refresh fake descriptor, cached mode object, board table copy and
-@ the API checkpoint entry.  Called from post_install and boot_hook.
-@ ---------------------------------------------------------------------------
-persist_install_hooks:
-    push    {r3-r11, lr}
-    sub     sp, sp, #8
-
-    adr.w   r6, persist_install_hooks
-    movw    r1, #:lower16:PERSIST_INSTALL_HOOKS_OFF
-    movt    r1, #:upper16:PERSIST_INSTALL_HOOKS_OFF
-    sub     r6, r6, r1
-    adr.w   r4, fake_desc
-    adr.w   r0, boot_hook
-    orr     r0, r0, #1
-    str     r0, [r4, #8]
-
-    @ api_table[108] = api_checkpoint | 1 (post_install writes once; resident_init
-    @ only refreshes offsets 4..104 on each app entry).
-    adr.w   r0, api_checkpoint
-    orr     r0, r0, #1
-    movw    r1, #0xF6C
-    add     r1, r6, r1
-    str     r0, [r1]
-
-    @ Resolve the named UI mode-state object via the bound handle cell.
-    movw    r5, #0x3320
-    movt    r5, #0x200E
-    adr.w   r7, persist_mode_obj
-    ldr     r0, [r5]
-    cbz     r0, pih_no_mode
-    ldr     r1, [r0]
-    cbz     r1, pih_no_mode
-    movw    r2, #0x0000
-    movt    r2, #0x2000
-    cmp     r1, r2
-    blo     pih_no_mode
-    movw    r2, #0xDBC8
-    movt    r2, #0x2017             @ last start of 0x38-byte payload
-    cmp     r1, r2
-    bhi     pih_no_mode
-    str     r1, [r7]
-pih_no_mode:
-
-    @ Copy stock/valid board dispatch table into the resident, replace slot 45.
-    movw    r5, #0xB100
-    movt    r5, #0x2009
-    ldr     r0, [r5]
-    movw    r1, #0x0000
-    movt    r1, #0x0010
-    cmp     r0, r1
-    blo     pih_src_stock
-    movw    r1, #0x0000
-    movt    r1, #0x0100
-    cmp     r0, r1
-    blo     pih_src_ok
-pih_src_stock:
-    movw    r0, #0x85BC
-    movt    r0, #0x0017
-pih_src_ok:
-    adr.w   r7, persist_orig45
-    ldr     r1, [r0, #0xB4]
-    str     r1, [r7]
-    adr.w   r4, table_copy
-    movs    r2, #128
-pih_copy:
-    ldr     r1, [r0], #4
-    str     r1, [r4], #4
-    subs    r2, r2, #1
-    bne     pih_copy
-    adr.w   r4, table_copy
-    adr.w   r1, save_trampoline
-    orr     r1, r1, #1
-    str     r1, [r4, #0xB4]
-    str     r4, [r5]
-
-    add     sp, sp, #8
-    pop     {r3-r11, pc}
-
-@ ---------------------------------------------------------------------------
-@ Arm the mode object so the next boot calls boot_hook before the UI runs.
-@ ---------------------------------------------------------------------------
-persist_arm:
-    push    {r4, lr}
-    @ Resolve the live mode-state payload fresh from the bound handle.
-    movw    r4, #0x3320
-    movt    r4, #0x200E
-    ldr     r0, [r4]
-    cbz     r0, pa_done
-    ldr     r1, [r0]
-    cbz     r1, pa_done
-    movw    r2, #0x0000
-    movt    r2, #0x2000
-    cmp     r1, r2
-    blo     pa_done
-    movw    r2, #0xDBC8
-    movt    r2, #0x2017             @ last start of 0x38-byte payload
-    cmp     r1, r2
-    bhi     pa_done
-    adr.w   r0, persist_mode_obj
-    str     r1, [r0]
-    adr.w   r2, fake_desc
-    str     r2, [r1, #4]
-    movs    r2, #0
-    strb    r2, [r1, #1]
-    strh    r2, [r1, #0x2c]
-    movw    r2, #0xA3BC
-    movt    r2, #0x0053
-    str     r2, [r1, #8]
-    str     r2, [r1, #12]
-    str     r2, [r1, #16]
-    str     r2, [r1, #20]
-    str     r2, [r1, #24]
-    str     r2, [r1, #28]
-    str     r2, [r1, #32]
-    movw    r2, #0x973C
-    movt    r2, #0x0053
-    str     r2, [r1, #0x28]
-pa_done:
-    pop     {r4, pc}
-
-@ ---------------------------------------------------------------------------
-@ Boot callback invoked as a mode descriptor event.  Re-apply the runtime
-@ registration pointers and install the save trampoline.
-@ ---------------------------------------------------------------------------
-boot_hook:
-    push    {r3-r11, lr}
-    sub     sp, sp, #8
-    mov     r8, r0
-    mov     r9, r1
-    mov     r10, r2
-    @ Re-apply the runtime registration, locale override and grid pointers.
-    @ These copy a few KiB in RAM and are cheap enough to refresh on every
-    @ Quick Access mode entry, including returns from the launcher.
-    bl      persist_install_hooks
-    bl      persist_install_title
-    @ patch static Quick Access row source, app descriptor and rebuild flag
-    adr.w   r6, persist_install_hooks
-    movw    r1, #:lower16:PERSIST_INSTALL_HOOKS_OFF
-    movt    r1, #:upper16:PERSIST_INSTALL_HOOKS_OFF
-    sub     r6, r6, r1
-    movw    r2, #:lower16:HEADER_OFF
-    add     r2, r6, r2
-    ldr     r1, [r2, #HDR_ROWS_OFF]
-    add     r0, r6, r1
-    movw    r1, #0x3FD4
-    movt    r1, #0x200A
-    str     r0, [r1]
-    ldr     r1, [r2, #HDR_DESC_OFF]
-    add     r0, r6, r1
-    movw    r1, #0x4194
-    movt    r1, #0x200A
-    str     r0, [r1]
-    movw    r1, #0x40CA
-    movt    r1, #0x200A
-    movs    r0, #0
-    strb    r0, [r1]
-    @ chain to the stock QuickAccess callback with original arguments
-    mov     r0, r8
-    mov     r1, r9
-    mov     r2, r10
-    movw    r3, #0xA121
-    movt    r3, #0x0047
-    blx     r3
-    mov     r4, r0
-    bl      persist_arm
-    @ The snapshot is one-use: restore consumes it. Every full save stores
-    @ armed=0, and callers set armed=1 in live RAM only after a successful
-    @ save. Thus a restored boot sees 0 and re-arms once; later Quick Access
-    @ callbacks in the same session skip the flash write entirely.
-    adr.w   r7, persist_state
-    ldr     r0, [r7, #4]
-    cmp     r0, #1
-    bne     bh_rearm
-    b       bh_ready
-bh_rearm:
-    bl      persist_rearm_snapshot
-bh_ready:
-    mov     r0, r4
-    add     sp, sp, #8
-    pop.w   {r3-r11, pc}
-
-@ ---------------------------------------------------------------------------
-@ Board slot-45 trampoline: receive the OS's three-pair save descriptor in r0,
-@ arm the mode object, then tail-call the original heap-save handler.
-@ ---------------------------------------------------------------------------
-save_trampoline:
-    push    {r4, lr}
-    mov     r4, r0
-    bl      persist_arm
-    bl      persist_save_helpers
-    mov     r0, r4
-    pop     {r4, lr}
-    movw    r3, #0x9E19
-    movt    r3, #0x0010
-    bx      r3
-
-@ ---------------------------------------------------------------------------
-@ Save a heap checkpoint immediately (normal OS helpers, no hibernate path).
-@ ---------------------------------------------------------------------------
-persist_checkpoint:
-    push    {r3-r11, lr}
-    sub     sp, sp, #8
-
-    @ Release the backbuffer allocation so it is not pinned in the snapshot.
-    bl      backbuf_release
-    bl      persist_arm
-    bl      persist_save_helpers
-    cbnz    r0, pc_fail
-    adr.w   r7, persist_state
-    movs    r0, #1
-    str     r0, [r7, #4]
-    movs    r0, #0
-    b       pc_done
-pc_fail:
-    movs    r0, #1
-pc_done:
-    add     sp, sp, #8
-    pop     {r3-r11, pc}
-
-@ Write the PS small records, the Scratch heap arena and the board Data window.
-@ Caller must have armed the mode object first (and release any backbuffer).
-persist_save_helpers:
-    push    {r3-r11, lr}
-    sub     sp, sp, #16
-
-    @ The saved snapshot must always contain armed=0 so a restore re-arms it.
-    adr.w   r7, persist_state
-    movs    r0, #0
-    str     r0, [r7, #4]
-
-    @ PS object 0: (0x14ec0001, 0x3108c20c, len 0x40, addr 0x2009b214)
-    movs    r0, #0
-    str     r0, [sp]
-    movw    r0, #0x0001
-    movt    r0, #0x14EC
-    movw    r1, #0xC20C
-    movt    r1, #0x3108
-    movw    r2, #0x0040
-    movw    r3, #0xB214
-    movt    r3, #0x2009
-    movw    r4, #0x15B8
-    movt    r4, #0x0016
-    orr     r4, r4, #1
-    blx     r4
-    cmp     r0, #0
-    bne     psh_fail
-
-    @ PS object 1: (0x14ec0002, 0x3108c20c, len 0x14, addr 0x2009b200)
-    movs    r0, #0
-    str     r0, [sp]
-    movw    r0, #0x0002
-    movt    r0, #0x14EC
-    movw    r1, #0xC20C
-    movt    r1, #0x3108
-    movw    r2, #0x0014
-    movw    r3, #0xB200
-    movt    r3, #0x2009
-    movw    r4, #0x15B8
-    movt    r4, #0x0016
-    orr     r4, r4, #1
-    blx     r4
-    cmp     r0, #0
-    bne     psh_fail
-
-    @ scratch clear + append arena snapshot slot 0
-    movw    r4, #0x6524
-    movt    r4, #0x0011
-    orr     r4, r4, #1
-    blx     r4
-    cmp     r0, #0
-    bne     psh_fail
-    movs    r0, #0
-    movw    r1, #0xE608
-    movt    r1, #0x200E
-    movw    r2, #0xF5F8
-    movt    r2, #0x0008
-    movw    r4, #0x6600
-    movt    r4, #0x0011
-    orr     r4, r4, #1
-    blx     r4
-    cmp     r0, #0
-    bne     psh_fail
-
-    @ Data window clear + save
-    movw    r4, #0x7098
-    movt    r4, #0x0010
-    orr     r4, r4, #1
-    blx     r4
-    cmp     r0, #0
-    bne     psh_fail
-    movw    r4, #0x711C
-    movt    r4, #0x0010
-    orr     r4, r4, #1
-    blx     r4
-    cmp     r0, #0
-    bne     psh_fail
-
-    movs    r0, #0
-    add     sp, sp, #16
-    pop     {r3-r11, pc}
-psh_fail:
-    movs    r0, #1
-    add     sp, sp, #16
-    pop     {r3-r11, pc}
-    .org    fake_desc + 0x560     @ fixed public entry checked by build_all.py
-api_checkpoint:
-    push    {r4, lr}
-    bl      persist_checkpoint
-    movs    r0, #0
-    pop     {r4, pc}
-
-@ Return 1 if the resident is already armed this session, else create an
-@ initial snapshot from the current (launcher) context.
-persist_ensure_checkpoint:
-    adr.w   r7, persist_state
-    ldr     r0, [r7, #4]
-    cmp     r0, #1
-    bne     pec_save
-    movs    r0, #1
-    bx      lr
-pec_save:
-    push    {r4, lr}
-    bl      persist_checkpoint_quiet
-    movs    r0, #0
-    pop     {r4, pc}
-
-@ ---------------------------------------------------------------------------
-@ Re-arm a consumed boot snapshot: a full save is required because the OS
-@ restore removes the Scratch-owned metadata record. The saved image stores
-@ armed=0; this session marks armed=1 only after the save completes.
-@ ---------------------------------------------------------------------------
-persist_rearm_snapshot:
-    push    {r4, lr}
-    bl      persist_save_helpers
-    cbnz    r0, prs_done
-    adr.w   r4, persist_state
-    movs    r0, #1
-    str     r0, [r4, #4]
-prs_done:
-    pop     {r4, pc}
+    .space  8                       @ [0]: original locale bank ptr; [4]: unused (formerly snapshot armed flag)
 
 @ ---------------------------------------------------------------------------
 @ Install a private title table copy so row text ID 0x55D renders "EVOKER"
@@ -390,14 +33,10 @@ persist_install_title:
     adr.w   r6, persist_title_table
     cmp     r4, r6
     bne     pit_check_src
-    @ The active pointer already names our copy. Rebuild it from the saved
-    @ stock source instead of preserving any stale/corrupted entries.
     adr.w   r7, persist_state
     ldr     r4, [r7]
 pit_check_src:
     pit_find_bank r4, r0, r1, r2, pit_have_src
-    @ Preserve the existing fallback on install: an unknown RAM address may
-    @ be a previous resident that the updater has already released.
     movw    r4, #0xF4E4
     movt    r4, #0x004F             @ English stock locale bank
 pit_have_src:
@@ -421,29 +60,292 @@ pit_done:
     pop     {r4-r7}
     bx      lr
 
-@ ---------------------------------------------------------------------------
-@ Uninstall: erase the persistent snapshot, remove our private PS record and
-@ restore the stock RAM pointers so the next boot is completely stock.
-@ ---------------------------------------------------------------------------
+@ Archive/directory helpers below operate on class 0x11 (Python AppVar, USB
+@ type=15) using 16-bit LE name tokens: A..Z = 0xE800..0xE819, '2' = 0xE403.
+@ Remove one archive record by name/class. r0=class, r1=namePtr, r2=nameBytes.
+persist_remove_archive:
+    push    {r3-r7, lr}
+    mov     r4, r0
+    mov     r5, r1
+    mov     r6, r2
+    movw    r12, #0xA184
+    movt    r12, #0x0015
+    orr     r12, r12, #1
+    blx     r12                     @ 0x15A184(class, namePtr, nameBytes): archive lookup
+    cbz     r0, pra_done
+    mov     r0, r4
+    mov     r1, r5
+    mov     r2, r6
+    movs    r3, #0                  @ retire only; no immediate reclaim
+    movw    r12, #0x3F8C
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ 0x103F8C(class, namePtr, nameBytes, reclaim): retire footer
+pra_done:
+    pop     {r3-r7, pc}
+
+@ Remove persistent package copies from the archive.
+persist_remove_archive_all:
+    push    {r3-r7, lr}
+    sub     sp, sp, #16
+    movw    r0, #0xE804             @ E
+    strh    r0, [sp, #0]
+    movw    r0, #0xE815             @ V
+    strh    r0, [sp, #2]
+    movw    r0, #0xE80E             @ O
+    strh    r0, [sp, #4]
+    movs    r4, #0
+pram_loop:
+    movw    r0, #0xE800
+    add     r0, r0, r4
+    strh    r0, [sp, #6]
+    movs    r0, #0x11
+    mov     r1, sp
+    movs    r2, #8
+    bl      persist_remove_archive  @ evoa .. evoz
+    adds    r4, r4, #1
+    cmp     r4, #26
+    blo     pram_loop
+    movs    r0, #0x11
+    adr.w   r1, evosetup_tokens
+    movs    r2, #16
+    bl      persist_remove_archive
+    movs    r0, #0x11
+    adr.w   r1, py2ram_tokens
+    movs    r2, #12
+    bl      persist_remove_archive
+    add     sp, sp, #16
+    pop     {r3-r7, pc}
+
+@ Copy one RAM class-0x11 variable into a raw archive record.
+@ r0 = zero-terminated token name, r1 = name byte length.
+persist_copy_ram_to_archive:
+    push    {r3-r7, lr}
+    sub     sp, sp, #16
+    mov     r4, r0
+    mov     r5, r1
+    mov     r0, r4
+    movs    r1, #0x11
+    movw    r12, #0xBD3C
+    movt    r12, #0x0044
+    orr     r12, r12, #1
+    blx     r12                     @ 0x44BD3C(nameZ, 0x11): var handle lookup
+    cmp     r0, #0
+    beq.w   pcra_done
+    mov     r6, r0
+    mov     r0, r6
+    movw    r12, #0x1E3C
+    movt    r12, #0x0044
+    orr     r12, r12, #1
+    blx     r12                     @ 0x441E3C(handle): status byte ptr (bit 0 = archived)
+    ldrb    r0, [r0]
+    tst     r0, #1
+    bne.w   pcra_done               @ already archived
+    mov     r0, r6
+    movw    r12, #0xFA08
+    movt    r12, #0x0043
+    orr     r12, r12, #1
+    blx     r12                     @ 0x43FA08(handle): borrowed inner object ptr ([+4] = total len)
+    cmp     r0, #0
+    beq.w   pcra_done
+    mov     r7, r0
+    ldr     r0, [r7, #4]            @ AppVar total length
+    str     r0, [sp, #12]           @ L
+    movs    r0, #0x11
+    mov     r1, r4
+    mov     r2, r5
+    bl      persist_remove_archive  @ retire any stale active copy
+    movs    r0, #0x11
+    mov     r1, r4
+    mov     r2, r5
+    ldr     r3, [sp, #12]
+    movs    r6, #8
+    str     r6, [sp, #0]            @ inner offset P = 8
+    movs    r6, #1
+    str     r6, [sp, #4]            @ allow GC if needed
+    movs    r6, #0
+    str     r6, [sp, #8]
+    movw    r12, #0x39A4
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ 0x1039A4(class, name, len, innerLen, P, gc, info): create record
+    movs    r0, #0x11
+    mov     r1, r4
+    mov     r2, r5
+    movs    r3, #0
+    adr.w   r6, archive_prefix
+    str     r6, [sp, #0]
+    movs    r6, #8
+    str     r6, [sp, #4]
+    movw    r12, #0x4050
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ 0x104050(class, name, len, off, src, n): write 8-byte prefix
+    movs    r0, #0x11
+    mov     r1, r4
+    mov     r2, r5
+    movs    r3, #8
+    str     r7, [sp, #0]
+    ldr     r6, [sp, #12]
+    str     r6, [sp, #4]
+    movw    r12, #0x4050
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ 0x104050: write inner object body
+pcra_done:
+    add     sp, sp, #16
+    pop     {r3-r7, pc}
+    .p2align 2
+@ 8-byte archive record header prefix for class-0x11 (Python AppVar) records.
+archive_prefix:
+    .byte   0x01, 0x00, 0x00, 0x00, 0x01, 0x11, 0x00, 0x00
+    .p2align 2
+
+@ Opening the Python File Manager consumes PY2RAM and moves listed variables
+@ into RAM. Re-archive staged EVOSETUP and any EVOA..EVOZ RAM variables during
+@ post_install so they survive a reboot.
+persist_rearchive_ram:
+    push    {r3-r7, lr}
+    sub     sp, sp, #16
+    movw    r0, #0xE804             @ E
+    strh    r0, [sp, #0]
+    movw    r0, #0xE815             @ V
+    strh    r0, [sp, #2]
+    movw    r0, #0xE80E             @ O
+    strh    r0, [sp, #4]
+    movs    r4, #0
+prr_loop:
+    movw    r0, #0xE800
+    add     r0, r0, r4
+    strh    r0, [sp, #6]
+    movs    r0, #0
+    strh    r0, [sp, #8]
+    mov     r0, sp
+    movs    r1, #8
+    bl      persist_copy_ram_to_archive
+    adds    r4, r4, #1
+    cmp     r4, #26
+    blo     prr_loop
+    adr.w   r0, evosetup_tokens
+    movs    r1, #16
+    bl      persist_copy_ram_to_archive
+    add     sp, sp, #16
+    pop     {r3-r7, pc}
+    .p2align 2
+
+@ Recreate the archived PY2RAM manifest (consumed when Python File Manager
+@ opened) so the next post-reboot Python open stages EVOSETUP/EVOA..EVOZ again.
+persist_recreate_py2ram:
+    push    {r3-r7, lr}
+    sub     sp, sp, #16
+    movs    r0, #0x11
+    adr.w   r1, py2ram_tokens
+    movs    r2, #12
+    bl      persist_remove_archive  @ clear any stale active list
+    movs    r0, #0x11
+    adr.w   r1, py2ram_tokens
+    movs    r2, #12
+    adr.w   r3, py2ram_inner_len
+    ldr     r3, [r3]
+    movs    r5, #8
+    str     r5, [sp, #0]            @ inner offset P = 8
+    movs    r5, #1
+    str     r5, [sp, #4]            @ allow GC if needed
+    movs    r5, #0
+    str     r5, [sp, #8]            @ no info output
+    movw    r12, #0x39A4
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ create record
+    @ Write the 8-byte archive prefix.
+    movs    r0, #0x11
+    adr.w   r1, py2ram_tokens
+    movs    r2, #12
+    movs    r3, #0
+    adr.w   r5, py2ram_body
+    str     r5, [sp, #0]
+    movs    r5, #8
+    str     r5, [sp, #4]
+    movw    r12, #0x4050
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ write prefix
+    @ Write inner Python AppVar body.
+    movs    r0, #0x11
+    adr.w   r1, py2ram_tokens
+    movs    r2, #12
+    movs    r3, #8
+    adr.w   r5, py2ram_body
+    adds    r5, r5, #8
+    str     r5, [sp, #0]
+    adr.w   r5, py2ram_inner_len
+    ldr     r5, [r5]
+    str     r5, [sp, #4]
+    movw    r12, #0x4050
+    movt    r12, #0x0010
+    orr     r12, r12, #1
+    blx     r12                     @ write inner body
+    add     sp, sp, #16
+    pop     {r3-r7, pc}
+
+@ Delete one variable by token name/class through the OS directory helper.
+@ r0 = zero-terminated token name, r1 = class. Missing entries return quietly.
+persist_delete_var:
+    push    {r4, lr}
+    movs    r2, #1
+    movw    r12, #0xF46C
+    movt    r12, #0x003B
+    orr     r12, r12, #1
+    blx     r12                     @ 0x3BF46C(name, class, force=1)
+    pop     {r4, pc}
+
+@ Remove EVOSETUP, EVOA..EVOZ, and PY2RAM from RAM and the directory.
+persist_delete_ram_vars:
+    push    {r3-r7, lr}
+    sub     sp, sp, #16
+    movw    r0, #0xE804             @ E
+    strh    r0, [sp, #0]
+    movw    r0, #0xE815             @ V
+    strh    r0, [sp, #2]
+    movw    r0, #0xE80E             @ O
+    strh    r0, [sp, #4]
+    movs    r4, #0
+pdrv_loop:
+    movw    r0, #0xE800
+    add     r0, r0, r4
+    strh    r0, [sp, #6]
+    movs    r0, #0
+    strh    r0, [sp, #8]
+    mov     r0, sp
+    movs    r1, #0x11
+    bl      persist_delete_var
+    adds    r4, r4, #1
+    cmp     r4, #26
+    blo     pdrv_loop
+    adr.w   r0, evosetup_tokens
+    movs    r1, #0x11
+    bl      persist_delete_var
+    adr.w   r0, py2ram_tokens
+    movs    r1, #0x11
+    bl      persist_delete_var
+    add     sp, sp, #16
+    pop     {r3-r7, pc}
+
+@ Uninstall: remove legacy private PS marker, save slots, RAM/archive package
+@ copies, and restore stock RAM pointers and title table.
 persist_uninstall:
     push    {r4, lr}
-    adr.w   r4, persist_state
-    movs    r0, #0
-    str     r0, [r4, #4]
-    movw    r4, #0x6525             @ Scratch clear (0x116524 | 1)
-    movt    r4, #0x0011
-    blx     r4
-    movw    r4, #0x7099             @ Data clear (0x107098 | 1)
-    movt    r4, #0x0010
-    blx     r4
     movw    r0, #0x0001
     movt    r0, #0x14EF
     movw    r1, #0xC20C
     movt    r1, #0x3108
-    movw    r4, #0x1565             @ PS remove (0x161564 | 1)
+    movw    r4, #0x1565             @ PS_REMOVE (0x161564 | 1) legacy UID 0x3108C20C_14EF0001
     movt    r4, #0x0016
     blx     r4
-    @ Stock board service table pointer.
+    bl      save_ps_remove_all
+    bl      persist_delete_ram_vars
+    bl      persist_remove_archive_all
+    @ Defensive reset of board service table pointer (clears any legacy hook).
     movw    r0, #0x85BC
     movt    r0, #0x0017
     movw    r1, #0xB100
@@ -462,7 +364,6 @@ persist_uninstall:
     movw    r1, #0x40CA
     movt    r1, #0x200A
     strb    r0, [r1]
-    @ Restore only if this instance still owns the locale cell.
 pu_restore_title:
     movw    r1, #0x4B78
     movt    r1, #0x200A
@@ -480,83 +381,44 @@ pu_store_title:
 pu_done:
     pop     {r4, pc}
 
-@ ---------------------------------------------------------------------------
-@ Save an initial snapshot from the launcher, then restore the live mode
-@ object so the current UI session is not disturbed. The 56-byte backup lives
-@ on the stack, outside the resident snapshot; invalid mode objects skip the
-@ save instead of risking corruption.
-@ ---------------------------------------------------------------------------
-persist_checkpoint_quiet:
-    push    {r4-r6, lr}
-    sub     sp, sp, #0x38
-    movw    r4, #0x3320
-    movt    r4, #0x200E
-    ldr     r0, [r4]
-    cbz     r0, pcq_invalid
-    movw    r2, #0x0000
-    movt    r2, #0x2000
-    cmp     r0, r2
-    blo     pcq_invalid
-    movw    r2, #0xDBFC
-    movt    r2, #0x2017
-    cmp     r0, r2
-    bhi     pcq_invalid
-    ldr     r5, [r0]
-    cbz     r5, pcq_invalid
-    movw    r6, #0x0000
-    movt    r6, #0x2000
-    cmp     r5, r6
-    blo     pcq_invalid
-    movw    r6, #0xDBC8
-    movt    r6, #0x2017             @ last start of 0x38-byte payload
-    cmp     r5, r6
-    bhi     pcq_invalid
-    mov     r6, sp
-    mov     r0, r5
-    mov     r1, r6
-    movs    r2, #0x0E
-pcq_in:
-    ldr     r3, [r0], #4
-    str     r3, [r1], #4
-    subs    r2, r2, #1
-    bne     pcq_in
-    bl      backbuf_release
-    bl      persist_arm
-    bl      persist_save_helpers
-    mov     r4, r0                @ preserve save status across mode restore
-    mov     r0, r6                @ backup -> live, not live -> backup again
-    mov     r1, r5
-    movs    r2, #0x0E
-pcq_out:
-    ldr     r3, [r0], #4
-    str     r3, [r1], #4
-    subs    r2, r2, #1
-    bne     pcq_out
-    cbnz    r4, pcq_save_failed
-    adr.w   r4, persist_state
-    movs    r0, #1
-    str     r0, [r4, #4]
+@ No-op API entry kept at the fixed layout offset used by resident_init.
+    .org    persist_state + 0x560
+api_checkpoint:
     movs    r0, #0
-    b       pcq_done
-pcq_save_failed:
-    movs    r0, #1
-    b       pcq_done
-pcq_invalid:
-    movs    r0, #0
-    mvns    r0, r0
-pcq_done:
-    add     sp, sp, #0x38
-    pop     {r4-r6, pc}
+    bx      lr
 
-@ ---------------------------------------------------------------------------
-@ Persistent data appended after the code.
-@ ---------------------------------------------------------------------------
     .p2align 2
 pi_title:
     .asciz  "EVOKER"
     .p2align 2
-persist_snap_record:
-    .space  0x28
+evosetup_tokens:
+    .hword  0xE804, 0xE815, 0xE80E, 0xE812
+    .hword  0xE804, 0xE813, 0xE814, 0xE80F
+    .hword  0x0000
+py2ram_tokens:
+    .hword  0xE80F, 0xE818, 0xE403, 0xE811, 0xE800, 0xE80C
+    .hword  0x0000
+@ Pre-encoded PY2RAM archive record: 8-byte archive_prefix + 217-byte Python
+@ AppVar body listing "#EVOSETUP\r\n" and "#EVOA\r\n".."#EVOZ\r\n\0". The OS
+@ ignores missing entries, so one static list works for any installed app subset.
+py2ram_inner_len:
+    .word   217
+py2ram_body:
+    .byte 0x01, 0x00, 0x00, 0x00, 0x01, 0x11, 0x00, 0x00, 0x13, 0x01, 0x00, 0x00, 0xD9, 0x00, 0x00, 0x00
+    .byte 0x06, 0x00, 0x00, 0x00, 0x50, 0x59, 0x32, 0x52, 0x41, 0x4D, 0x00, 0xC1, 0x00, 0x00, 0x02, 0x23
+    .byte 0x45, 0x56, 0x4F, 0x53, 0x45, 0x54, 0x55, 0x50, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x41, 0x0D
+    .byte 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x42, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x43, 0x0D, 0x0A, 0x23
+    .byte 0x45, 0x56, 0x4F, 0x44, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x45, 0x0D, 0x0A, 0x23, 0x45, 0x56
+    .byte 0x4F, 0x46, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x47, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x48
+    .byte 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x49, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x4A, 0x0D, 0x0A
+    .byte 0x23, 0x45, 0x56, 0x4F, 0x4B, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x4C, 0x0D, 0x0A, 0x23, 0x45
+    .byte 0x56, 0x4F, 0x4D, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x4E, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F
+    .byte 0x4F, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x50, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x51, 0x0D
+    .byte 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x52, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x53, 0x0D, 0x0A, 0x23
+    .byte 0x45, 0x56, 0x4F, 0x54, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x55, 0x0D, 0x0A, 0x23, 0x45, 0x56
+    .byte 0x4F, 0x56, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x57, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x58
+    .byte 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x59, 0x0D, 0x0A, 0x23, 0x45, 0x56, 0x4F, 0x5A, 0x0D, 0x0A
+    .byte 0x00
     .p2align 2
 persist_title_table:
     .space  0x35B0

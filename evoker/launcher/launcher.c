@@ -158,7 +158,7 @@ static void draw_menu(AppAPI *api) {
             api->draw_text(20, y + 19, "CREDITS AND CONTROLS", sel ? C_WHITE : MUTED, 1);
         } else {
             api->draw_text(20, y + 2, "UNINSTALL EVOKER", sel ? C_WHITE : TILE, 2);
-            api->draw_text(20, y + 19, api->uninstall ? "REMOVE TILE AND SNAPSHOT" : "UNAVAILABLE",
+            api->draw_text(20, y + 19, api->uninstall ? "REMOVE TILE AND SAVED DATA" : "UNAVAILABLE",
                            sel ? C_WHITE : MUTED, 1);
         }
     }
@@ -193,8 +193,8 @@ static void draw_uninstall(AppAPI *api) {
     draw_header(api, "UNINSTALL");
     fill_band(api, LIST_Y, 223 - LIST_Y, PAPER);
     api->draw_text_center(160, 48, "UNINSTALL EVOKER?", TILE, 2);
-    api->draw_text_center(160, 86, "Removes the home tile, hooks", MUTED, 1);
-    api->draw_text_center(160, 102, "and the persistent snapshot.", MUTED, 1);
+    api->draw_text_center(160, 86, "Removes the home tile, saved", MUTED, 1);
+    api->draw_text_center(160, 102, "data, and archive files.", MUTED, 1);
     api->draw_text_center(160, 126, "The calculator returns to the", MUTED, 1);
     api->draw_text_center(160, 142, "stock home screen on restart.", MUTED, 1);
     api->draw_text_center(160, 178, "THIS CANNOT BE UNDONE", MINT, 1);
@@ -256,15 +256,7 @@ wait_again:
         k = api->wait_key();
 
         if (screen == SCR_LIST) {
-            if (k == K_CLEAR) {
-                if (api->ensure_persistent) api->ensure_persistent();
-                return 0;
-            }
-            if (k == K_F5) {
-                if (!api->checkpoint) return -1;
-                api->checkpoint();
-                return 0;
-            }
+            if (k == K_CLEAR) return 0;
             if (k == K_F1) { menu_sel = 0; screen = SCR_MENU; continue; }
             if (k == K_UP) {
                 if (selected == 0) goto wait_again;
