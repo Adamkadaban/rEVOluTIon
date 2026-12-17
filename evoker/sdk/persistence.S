@@ -163,14 +163,14 @@ boot_hook:
     movw    r1, #:lower16:PERSIST_INSTALL_HOOKS_OFF
     movt    r1, #:upper16:PERSIST_INSTALL_HOOKS_OFF
     sub     r6, r6, r1
-    movw    r1, #:lower16:ROWS_OFF
-    movt    r1, #:upper16:ROWS_OFF
+    movw    r2, #:lower16:HEADER_OFF
+    add     r2, r6, r2
+    ldr     r1, [r2, #HDR_ROWS_OFF]
     add     r0, r6, r1
     movw    r1, #0x3FD4
     movt    r1, #0x200A
     str     r0, [r1]
-    movw    r1, #:lower16:DESC_OFF
-    movt    r1, #:upper16:DESC_OFF
+    ldr     r1, [r2, #HDR_DESC_OFF]
     add     r0, r6, r1
     movw    r1, #0x4194
     movt    r1, #0x200A

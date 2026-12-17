@@ -605,13 +605,14 @@ aep_power:
 post_install:
     push    {r3-r11, lr}
     adr.w   r6, start             @ resident payload base
+    movw    r8, #:lower16:HEADER_OFF
+    add     r8, r6, r8
     adr.w   r0, rt_install_handle
     ldr     r7, [r0]              @ allocation handle saved by loader
     @ copy stock rows (56 words) and append our 15th row
     movw    r0, #0x4B44
     movt    r0, #0x0053
-    movw    r1, #:lower16:ROWS_OFF
-    movt    r1, #:upper16:ROWS_OFF
+    ldr     r1, [r8, #HDR_ROWS_OFF]
     add     r2, r6, r1
     movs    r3, #56
 pi_rows:
@@ -619,8 +620,7 @@ pi_rows:
     str     r1, [r2], #4
     subs    r3, r3, #1
     bne     pi_rows
-    movw    r1, #:lower16:META_OFF
-    movt    r1, #:upper16:META_OFF
+    ldr     r1, [r8, #HDR_META_OFF]
     add     r0, r6, r1
     str     r0, [r2, #0]
     movw    r0, #0x055D
@@ -645,8 +645,7 @@ pi_rows:
     @ copy stock Python metadata record (49 words)
     movw    r0, #0xC5FC
     movt    r0, #0x2009
-    movw    r1, #:lower16:META_OFF
-    movt    r1, #:upper16:META_OFF
+    ldr     r1, [r8, #HDR_META_OFF]
     add     r2, r6, r1
     movs    r3, #49
 pi_meta:
@@ -656,8 +655,7 @@ pi_meta:
     bne     pi_meta
     @ replace metadata short title with "Evo Tools"
     adr.w   r1, pi_name
-    movw    r2, #:lower16:META_OFF
-    movt    r2, #:upper16:META_OFF
+    ldr     r2, [r8, #HDR_META_OFF]
     add     r2, r6, r2
     ldr     r0, [r1]
     str     r0, [r2]
@@ -666,16 +664,16 @@ pi_meta:
     ldr     r0, [r1, #8]
     str     r0, [r2, #8]
     @ patch meta_getter literal
-    movw    r2, #:lower16:META_OFF
-    movt    r2, #:upper16:META_OFF
+    ldr     r2, [r8, #HDR_META_OFF]
     add     r0, r6, r2
     str     r0, [r6, #0x94]
     @ app pointer table
-    adr.w   r4, install_app_offsets
+    add.w   r4, r8, #HDR_APP_OFFSETS
     movw    r2, #:lower16:APP_PTRS_OFF
     movt    r2, #:upper16:APP_PTRS_OFF
     add     r2, r6, r2
-    movs    r3, #APP_COUNT
+    ldr     r3, [r8, #HDR_APP_COUNT]
+    cbz     r3, pi_apps_done
 pi_apps:
     ldr     r0, [r4], #4
     add     r0, r0, r6
@@ -683,14 +681,13 @@ pi_apps:
     str     r0, [r2], #4
     subs    r3, r3, #1
     bne     pi_apps
+pi_apps_done:
     @ descriptor
-    movw    r1, #:lower16:DESC_OFF
-    movt    r1, #:upper16:DESC_OFF
+    ldr     r1, [r8, #HDR_DESC_OFF]
     add     r2, r6, r1
     movs    r0, #0xB7
     str     r0, [r2, #0]
-    movw    r1, #:lower16:META_OFF
-    movt    r1, #:upper16:META_OFF
+    ldr     r1, [r8, #HDR_META_OFF]
     add     r0, r6, r1
     str     r0, [r2, #4]
     add.w   r0, r6, #0x80
@@ -707,14 +704,12 @@ pi_apps:
     str     r1, [r2, #20]
     str     r7, [r2, #24]
     @ home grid globals
-    movw    r1, #:lower16:ROWS_OFF
-    movt    r1, #:upper16:ROWS_OFF
+    ldr     r1, [r8, #HDR_ROWS_OFF]
     add     r0, r6, r1
     movw    r1, #0x3FD4
     movt    r1, #0x200A
     str     r0, [r1]
-    movw    r1, #:lower16:DESC_OFF
-    movt    r1, #:upper16:DESC_OFF
+    ldr     r1, [r8, #HDR_DESC_OFF]
     add     r0, r6, r1
     movw    r1, #0x4194
     movt    r1, #0x200A
@@ -768,7 +763,3 @@ sc_bad:
 
 api_poll_key:
     b       read_key
-
-    .p2align 2
-install_app_offsets:
-@APP_TABLE_WORDS@

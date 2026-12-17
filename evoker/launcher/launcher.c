@@ -14,16 +14,30 @@
 #define TILE      0xEEB9   /* #e8d6c8 cream heading / key tile */
 #define RULE      0x4943   /* #4a2a1e warm border */
 
-#include "apps_manifest.h"
+/* Fixed resident offsets (kept in sync with evoker/tools/evopack.py). */
+#define LAYOUT_API_TABLE_OFF 0xF00
+#define LAYOUT_CATALOG_OFF 0x2580
+#define LAYOUT_CATALOG_ENTRY_SIZE 72
+#define LAYOUT_MAX_APPS 16
+
+typedef struct {
+    char name[16];
+    char desc[40];
+    u8 scale;
+    u8 icon[8];
+    u8 pad[7];
+} AppCatalogEntry;
+typedef char evo_catalog_entry_size_check[
+    (sizeof(AppCatalogEntry) == LAYOUT_CATALOG_ENTRY_SIZE) ? 1 : -1];
+
+static const AppCatalogEntry *app_catalog(AppAPI *api) {
+    const u8 *base = (const u8 *)api - LAYOUT_API_TABLE_OFF;
+    return (const AppCatalogEntry *)(base + LAYOUT_CATALOG_OFF);
+}
 
 static int selected = 0;
 static int top = 0;
 static int menu_sel = 0;
-
-/* Bit i selects apps[i]. The installer patches this word in the resident image;
- * 0xFFFFFFFF keeps every bundled app visible by default. */
-static volatile u32 app_mask = 0xFFFFFFFFu;
-static u8 shown[16];
 
 enum {
     SCR_LIST = 0,
@@ -74,19 +88,10 @@ static void draw_hint(AppAPI *api, int x, const char *key, const char *action) {
     api->draw_text(x + w + 5, 230, action, TILE, 1);
 }
 
-static int build_shown(AppAPI *api) {
-    int total = 0;
-    int avail = api->app_count < NAPPS ? (int)api->app_count : NAPPS;
-    u32 mask = app_mask;
-    for (int i = 0; i < avail; i++)
-        if (mask == 0xFFFFFFFFu || (i < 32 && (mask & (1u << i)))) shown[total++] = (u8)i;
-    return total;
-}
-
 static void draw_list_rows(AppAPI *api, int count, int first, int end) {
+    const AppCatalogEntry *apps = app_catalog(api);
     for (int i = first; i < end; i++) {
         int idx = top + i;
-        int aidx = shown[idx];
         int y = LIST_Y + i * ROW_H;
         int sel = (idx == selected);
         fill_band(api, y, ROW_H, sel ? COBALT : PAPER);
@@ -97,11 +102,11 @@ static void draw_list_rows(AppAPI *api, int count, int first, int end) {
             fb_fill(api, 38, y + ROW_H - 1, 265, 1, RULE);
         }
         fb_fill(api, 9, y + 2, 20, 20, sel ? C_WHITE : TILE);
-        api->draw_icon(11, y + 4, apps[aidx].icon, COBALT, 2);
-        int scale = apps[aidx].scale;
+        api->draw_icon(11, y + 4, apps[idx].icon, COBALT, 2);
+        int scale = apps[idx].scale;
         api->draw_text(38, y + (ROW_H - 8 * scale) / 2,
-                       apps[aidx].name, sel ? C_WHITE : TILE, scale);
-        api->draw_text(172, y + 8, apps[aidx].desc, sel ? C_WHITE : MUTED, 1);
+                       apps[idx].name, sel ? C_WHITE : TILE, scale);
+        api->draw_text(172, y + 8, apps[idx].desc, sel ? C_WHITE : MUTED, 1);
     }
 
     if (count > VISIBLE) {
@@ -220,7 +225,8 @@ EVO_ENTRY {
         if (!api->fb || !api->draw_text || !api->draw_text_center ||
             !api->draw_icon || !api->text_width ||
             !api->present || !api->wait_key || !api->run_app) return -1;
-        int count = build_shown(api);
+        int count = (int)api->app_count;
+        if (count > LAYOUT_MAX_APPS) count = LAYOUT_MAX_APPS;
         if (selected >= count) selected = count ? count - 1 : 0;
         if (old >= 0 && api->api_version >= 4 && api->present_rows) {
             /* Only list moves retain the old frame. A viewport change
@@ -274,7 +280,7 @@ wait_again:
             }
             if (k == K_ENTER) {
                 if (selected >= count) goto wait_again;
-                api->run_app(shown[selected]);
+                api->run_app(selected);
                 continue;
             }
         } else if (screen == SCR_MENU) {

@@ -2,18 +2,26 @@
     .thumb
     .text
 
-.equ APP_COUNT, 8
-.equ ICON_N_OFF, 0x9800
-.equ ICON_S_OFF, 0x9A20
-.equ SAVE_OFF, 0x0
-.equ FONT_SPACING_OFF, 0x0
-.equ META_OFF, 0x0
-.equ DESC_OFF, 0x0
-.equ ROWS_OFF, 0x0
-.equ APP_PTRS_OFF, 0x0
-.equ KEY_DOWN_OFF, 0x0
-.equ PERSIST_INSTALL_HOOKS_OFF, 0
-.equ PERSIST_API_CHECKPOINT_OFF, 0
+.equ HEADER_OFF, 0x2500
+.equ PERSIST_OFF, 0x2A00
+.equ PERSIST_INSTALL_HOOKS_OFF, PERSIST_OFF + 0x220
+.equ PERSIST_API_CHECKPOINT_OFF, PERSIST_OFF + 0x560
+.equ APP_PTRS_OFF, PERSIST_OFF + 0x3F00
+.equ KEY_DOWN_OFF, PERSIST_OFF + 0x3F40
+
+.equ HDR_MAGIC, 0
+.equ HDR_VERSION, 4
+.equ HDR_APP_COUNT, 8
+.equ HDR_ICON_N_OFF, 12
+.equ HDR_ICON_S_OFF, 16
+.equ HDR_META_OFF, 20
+.equ HDR_DESC_OFF, 24
+.equ HDR_ROWS_OFF, 28
+.equ HDR_SAVE_OFF, 32
+.equ HDR_FONT_SPACING_OFF, 36
+.equ HDR_TOTAL_SIZE, 40
+.equ HDR_APPS_START, 44
+.equ HDR_APP_OFFSETS, 0x40
 
     .org 0x0000
 start:
@@ -75,22 +83,19 @@ meta_getter:
 
     .org 0xA0
 icon_getter:
-    mov     r2, pc
-    subs    r2, r2, #0xA4
+    adr.w   r2, start
+    movw    r3, #:lower16:HEADER_OFF
+    add     r3, r2, r3
     cmp     r0, #1
-    ldr     r3, [pc, #12]
-    it      eq
-    ldreq   r3, [pc, #12]
-    add     r2, r2, r3
-    mov     r0, r2
+    ite     eq
+    ldreq   r3, [r3, #HDR_ICON_S_OFF]
+    ldrne   r3, [r3, #HDR_ICON_N_OFF]
+    add     r0, r2, r3
     bx      lr
-    .p2align 2
-    .word   ICON_N_OFF
-    .word   ICON_S_OFF
 
     .org 0xC0
-    @ Materialize the relocated Thumb address directly; no cached RAM pointer
-    @ is trusted across launches. Offsets below are byte offsets in AppAPI.
+    @ Compute the relocated Thumb address directly; do not trust cached RAM
+    @ pointers across launches. Offsets below are byte offsets in AppAPI.
     .macro api_slot target, offset
     adr.w   r2, \target + 1
     str     r2, [r1, #\offset]
@@ -112,16 +117,16 @@ ri_set_fb:
     movt    r0, #0x200D
     movs    r2, #0
     strb    r2, [r0, #2]
-    @ Save area lives at resident base + SAVE_OFF.
+    @ Save area and font spacing come from the fixed layout header.
     adr     r4, start
-    movw    r5, #:lower16:SAVE_OFF
-    movt    r5, #:upper16:SAVE_OFF
-    add     r5, r5, r4
-    str     r5, [r3, #12]         @ rt_save_area relative to rt_os_fb
-    movw    r5, #:lower16:FONT_SPACING_OFF
-    movt    r5, #:upper16:FONT_SPACING_OFF
-    add     r5, r5, r4
-    str     r5, [r3, #16]         @ rt_font_spacing relative to rt_os_fb
+    movw    r5, #:lower16:HEADER_OFF
+    add     r5, r4, r5
+    ldr     r6, [r5, #HDR_SAVE_OFF]
+    add     r6, r6, r4
+    str     r6, [r3, #12]         @ rt_save_area relative to rt_os_fb
+    ldr     r6, [r5, #HDR_FONT_SPACING_OFF]
+    add     r6, r6, r4
+    str     r6, [r3, #16]         @ rt_font_spacing relative to rt_os_fb
     @ Core v1 table entries
     api_slot api_clear, 4
     api_slot api_fill_rect, 8
@@ -134,7 +139,7 @@ ri_set_fb:
     api_slot api_get_time, 36
     api_slot api_fill_round, 40
     api_slot api_run_app, 44
-    movs    r0, #APP_COUNT
+    ldr     r0, [r5, #HDR_APP_COUNT]
     str     r0, [r1, #48]
     @ v2 table entries
     api_slot api_present, 52
@@ -283,9 +288,12 @@ gt_no_m:
 
 api_run_app:
     push    {r4, lr}              @ nested C app also expects aligned SP
-    cmp     r0, #APP_COUNT
-    bhs     ra_fail
     adr.w   r12, start
+    movw    r3, #:lower16:HEADER_OFF
+    add     r3, r12, r3
+    ldr     r3, [r3, #HDR_APP_COUNT]
+    cmp     r0, r3
+    bhs     ra_fail
     movw    r3, #:lower16:APP_PTRS_OFF
     movt    r3, #:upper16:APP_PTRS_OFF
     add     r12, r12, r3
@@ -661,7 +669,7 @@ fr_band:
     .org    0x1090
 @ wait_key with direct held-arrow auto-repeat for v5 hardware.
 wait_key_ext:
-    push    {r4-r7, lr}
+    push    {r3-r7, lr}
     adr.w   r4, rt_hold_key
     ldr     r5, [r4]
     ldr     r6, [r4, #4]
@@ -671,7 +679,7 @@ wke_loop:
     movs    r1, #0
     str     r1, [r4]
     str     r1, [r4, #4]
-    pop     {r4-r7, pc}
+    pop     {r3-r7, pc}
 wke_poll:
     movw    r1, #0x301E
     movt    r1, #0x4010
@@ -683,19 +691,20 @@ wke_poll:
     cbz     r2, wke_release
     cmp     r2, r5
     bne     wke_new
+    mov     r7, r2
     bl      api_ticks
     subs    r3, r0, r6
     bmi     wke_wait
-    adds    r0, #90
+    adds    r0, #120
     mov     r6, r0
     str     r6, [r4, #4]
-    mov     r0, r2
-    pop     {r4-r7, pc}
+    mov     r0, r7
+    pop     {r3-r7, pc}
 wke_new:
     str     r2, [r4]
     mov     r5, r2
     bl      api_ticks
-    adds    r0, #250
+    adds    r0, #500
     mov     r6, r0
     str     r6, [r4, #4]
     b       wke_wait
