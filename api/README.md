@@ -22,8 +22,8 @@ An app exports `app_main(AppAPI *api)` using the `EVO_ENTRY` macro. Avoid libc, 
 
 See the comments in `evo_api.h` and `evo_lib.h` for available functions. Working examples are in `../apps`.
 
-To install a custom app, add it to `apps/apps.json` with `evoker/tools/new_app.py`, then build only that app:
+To package your own app, add it to `apps/apps.json` with `evoker/tools/new_app.py`, then run:
 
     python3 evoker/tools/build_all.py --apps myapp
 
-The installer package will contain only the selected apps.
+Leave out `--apps` to include every app in the manifest.

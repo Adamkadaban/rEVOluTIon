@@ -11,13 +11,13 @@ Supported firmware: OS 7.0.0.3996. OS 7.1 is not supported yet.
 > [!NOTE]
 > Back up anything important before you start. rEVOluTIon is not affiliated with Texas Instruments. Use at your own risk.
 
-1. Download the latest rEVOluTIon ZIP from the [Releases page](https://github.com/Adamkadaban/rEVOluTIon/releases/latest) and extract it. All ten apps are included.
+1. Download the latest rEVOluTIon ZIP from the [Releases page](https://github.com/Adamkadaban/rEVOluTIon/releases/latest) and extract it.
 2. Plug the TI-84 Evo into your computer with a USB-C data cable and turn it on. Leave it on the home grid (the screen with the app icons).
 3. Install Python 3 from [python.org](https://www.python.org/downloads/). On Windows, check "Add Python to PATH" during setup.
 4. Open a terminal in the extracted folder and run the installer:
    - Linux / macOS: `python3 installer/install.py`
    - Windows: `py installer\install.py`
-5. Follow the on-screen prompts. The installer copies EVOKER and the apps you select to your calculator and saves a startup snapshot.
+5. Follow the on-screen prompts to choose your apps and install EVOKER.
 6. Open EVOKER from the HELP page of the home grid.
 
 If you prefer to build from source, clone the repository instead of downloading the release ZIP:
@@ -28,19 +28,19 @@ git clone https://github.com/Adamkadaban/rEVOluTIon.git
 
 ## Choose your apps
 
-The release ZIP includes all ten apps, so most people can install everything without building anything. To build your own app or create a custom package from source, follow the steps below.
+The installer lets you pick which of the ten built-in apps to install. Build from source only if you want to add your own app or create a custom package.
 
 Building from source requires an ARM C compiler (`arm-linux-gnueabihf-gcc` or `arm-none-eabi-gcc`) and the LLVM tools `ld.lld`, `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
 
-Build only the apps you want:
+Build a package in `jailbreak/` with the apps you want:
 
 ```bash
 python3 evoker/tools/build_all.py --apps snake,pong
 ```
 
-On Windows, run `py evoker\tools\build_all.py --apps snake,pong` instead.
+On Windows, use `py evoker\tools\build_all.py --apps snake,pong`. Leave out `--apps` to build every app in the manifest.
 
-This writes a package to `jailbreak/` with only your selected apps, and the installer puts just those apps on your calculator. Leave out `--apps` to build every app in the manifest. To make your own app, see the [SDK guide](api/README.md) and the scaffold helper `evoker/tools/new_app.py`.
+To make your own app, see the [SDK guide](api/README.md) and `evoker/tools/new_app.py`.
 
 ## Recovery
 
