@@ -19,6 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "installer"))
+sys.path.insert(0, str(ROOT / "evoker" / "tools"))
+
+import evopack
 
 EVO_USB_COMMIT = "bf74f751a2583ce772cec855b2558e794952e9fc"
 EVO_USB_URL = (
@@ -98,25 +101,13 @@ except Exception as exc:
     raise SystemExit(1)
 
 JAILBREAK = ROOT / "jailbreak"
-APPS = json.loads((ROOT / "apps" / "apps.json").read_text())
-SUPPORTED_OS = "7.0.0.3996"
-MASK_RE = re.compile(r"write32\s*\(\s*base\s*\+\s*(\d+)\s*,\s*0x[0-9A-Fa-f]+\s*\)\s*# RVO_MASK")
-
-
-def load_payload():
-    modules = sorted(p.stem for p in JAILBREAK.glob("evo*.8xpy2"))
-    if not modules:
-        raise InstallError("installer payload files are missing from jailbreak/")
-    source = (JAILBREAK / "installtile.py").read_text()
-    match = MASK_RE.search(source)
-    if not match:
-        raise InstallError("installer payload has no app-selection hook")
-    return modules, int(match.group(1)), source
+SUPPORTED_OS = evopack.SUPPORTED_OS
 
 KEY = {
     "clear": 15,
     "f5": 49,
 }
+EVO_CHUNK_NAMES = [f"evo{chr(ord('a') + i)}" for i in range(26)]
 
 
 class InstallError(RuntimeError):
@@ -293,7 +284,7 @@ def warning_page(os_version):
                 lines += ["", "  " + red(hint)]
             draw(lines)
             key = keys.read()
-            if key in ("q", "escape"):
+            if key in ("q", "escape", "quit"):
                 return False
             if key == "space":
                 accepted = not accepted
@@ -328,8 +319,8 @@ def select_apps_tui(apps):
                 lines += ["", "  " + red(hint)]
             draw(lines)
             key = keys.read()
-            if key in ("q", "escape"):
-                return None, None
+            if key in ("q", "escape", "quit"):
+                return None
             if key in ("up", "w"):
                 cursor = (cursor - 1) % len(apps)
                 hint = ""
@@ -349,13 +340,7 @@ def select_apps_tui(apps):
                 if not any(chosen):
                     hint = "Select at least one app."
                 else:
-                    mask = 0
-                    selected = []
-                    for i, app in enumerate(apps):
-                        if chosen[i]:
-                            mask |= 1 << i
-                            selected.append(app)
-                    return mask, selected
+                    return [app for i, app in enumerate(apps) if chosen[i]]
 
 
 def confirm_tui(selected):
@@ -373,7 +358,7 @@ def confirm_tui(selected):
             key = keys.read()
             if key == "enter":
                 return True
-            if key in ("q", "escape"):
+            if key in ("q", "escape", "quit"):
                 return False
 
 
@@ -425,17 +410,15 @@ def press(usb, key: str, delay: float = 0.35) -> None:
     time.sleep(delay)
 
 
-def stage_appvar(path: Path) -> None:
-    raw = path.read_bytes()
+def stage_appvar_bytes(name: str, raw: bytes) -> None:
     if len(raw) < 3:
-        raise InstallError(f"installer payload is truncated: {path.name}")
+        raise InstallError(f"installer payload is truncated: {name}")
     body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
     if evo_usb.evo_checksum(body) != checksum:
-        raise InstallError(f"installer payload checksum failed: {path.name}")
+        raise InstallError(f"installer payload checksum failed: {name}")
     outer = evo_usb.cbor_loads(body)
     if not isinstance(outer, dict) or outer.get("metaData", {}).get("type") != 15:
-        raise InstallError(f"unexpected installer payload: {path.name}")
-    name = path.stem
+        raise InstallError(f"unexpected installer payload: {name}")
     url = (
         "hh01/xfr/var?name=" + evo_usb.url_encode_name(name)
         + "&type=15&memtarget=0&policy=1"
@@ -460,8 +443,7 @@ def delete_direct(name: str, type_id: int = 15) -> None:
         pass
 
 
-def select_apps_cli():
-    apps = APPS
+def select_apps_cli(apps):
     chosen = [True] * len(apps)
     print("\nChoose apps for EVOKER:")
     while True:
@@ -488,31 +470,29 @@ def select_apps_cli():
             for p in parts:
                 idx = int(p) - 1
                 chosen[idx] = not chosen[idx]
-    mask = 0
-    selected = []
-    for i, app in enumerate(apps):
-        if chosen[i]:
-            mask |= 1 << i
-            selected.append(app)
-    return mask, selected
+    return [app for i, app in enumerate(apps) if chosen[i]]
 
 
-def install(mask: int, modules: list[str], mask_off: int, source: str, ui: Progress) -> None:
+def install(package: dict, selected: list[dict], ui: Progress) -> None:
     script_name = "evosetup"
     try:
+        resident, modules, source = evopack.build_install_payload(
+            JAILBREAK, package, [a["id"] for a in selected]
+        )
+    except Exception as exc:
+        raise InstallError(f"Could not prepare installer payload: {exc}") from exc
+    try:
+        ui.begin("Preparing installer payload...")
+        ui.done(f"Prepared installer payload ({len(resident)} bytes, {len(modules)} modules)")
+
         ui.ask("Make sure the calculator is awake and on the home grid. Press Enter here when ready.")
         ui.begin("Uploading installer...")
-        for mod in modules:
-            delete_direct(mod)
+        for name in EVO_CHUNK_NAMES:
+            delete_direct(name)
         delete_direct(script_name)
-        for mod in modules:
-            stage_appvar(JAILBREAK / f"{mod}.8xpy2")
-
-        selected_source = MASK_RE.sub(
-            f"write32(base + {mask_off}, 0x{mask:08X})  # RVO_MASK",
-            source,
-        )
-        stage_script(script_name, selected_source)
+        for mod, raw in modules:
+            stage_appvar_bytes(mod, raw)
+        stage_script(script_name, source)
         ui.done("Uploaded installer")
 
         ui.ask("On the calculator, run EVOSETUP from Python. Press Enter here when it has finished and you are back on the home grid.")
@@ -524,8 +504,8 @@ def install(mask: int, modules: list[str], mask_off: int, source: str, ui: Progr
         ui.done("Saved the boot snapshot")
 
         ui.begin("Cleaning up temporary files...")
-        for mod in modules:
-            delete_direct(mod)
+        for name in EVO_CHUNK_NAMES:
+            delete_direct(name)
         delete_direct(script_name)
         ui.done("Cleaned up temporary files")
 
@@ -537,6 +517,7 @@ def install(mask: int, modules: list[str], mask_off: int, source: str, ui: Progr
         raise
     except Exception as exc:
         raise InstallError(f"USB communication failed: {exc}") from exc
+
 
 def main() -> int:
     Color.init()
@@ -573,13 +554,10 @@ def main() -> int:
             else:
                 print(f"\nUnsupported firmware. This installer needs OS {SUPPORTED_OS}. No changes were made.")
         return 1
-    if not APPS:
-        print("No apps are listed in apps/apps.json.")
-        return 1
     try:
-        modules, mask_off, source = load_payload()
-    except InstallError as exc:
-        print(f"Installation payload error: {exc}")
+        package = evopack.load_package(JAILBREAK)
+    except Exception as exc:
+        print(f"Installation package error: {exc}")
         return 1
 
     if interactive:
@@ -589,7 +567,7 @@ def main() -> int:
                 show_cursor()
                 draw(page_header() + ["  Cancelled. No changes were made."])
                 return 0
-            mask, selected = select_apps_tui(APPS)
+            selected = select_apps_tui(package["apps"])
             if selected is None:
                 show_cursor()
                 draw(page_header() + ["  Cancelled. No changes were made."])
@@ -603,7 +581,7 @@ def main() -> int:
             sys.stdout.write("\n".join(page_header("Installing")) + "\n")
             sys.stdout.flush()
             try:
-                install(mask, modules, mask_off, source, ui)
+                install(package, selected, ui)
             except InstallError as exc:
                 show_cursor()
                 if ui.transient:
@@ -637,7 +615,7 @@ def main() -> int:
     if accept != "i agree":
         print("Cancelled. No changes were made.")
         return 0
-    mask, selected = select_apps_cli()
+    selected = select_apps_cli(package["apps"])
     titles = ", ".join(a["title"] for a in selected)
     confirm = input(f"\nInstall EVOKER with {len(selected)} app(s): {titles}? [Y/n]: ").strip().lower()
     if confirm not in ("", "y", "yes"):
@@ -645,7 +623,7 @@ def main() -> int:
         return 0
     ui = Progress(False)
     try:
-        install(mask, modules, mask_off, source, ui)
+        install(package, selected, ui)
     except InstallError as exc:
         print(f"\nInstallation failed: {exc}")
         print("If the calculator is not back on the home grid, press 2nd, Mode, Enter.")
