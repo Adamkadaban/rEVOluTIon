@@ -6,7 +6,6 @@
   {"name": "fractals", "title": "FRACTALS", "desc": "Mandelbrot explorer", "icon": "3c7ee7c3c3e77e3c"},
   {"name": "gameoflife", "title": "LIFE", "desc": "Conway's Game of Life", "icon": "00181806067e7e00"},
   {"name": "mines", "title": "MINES", "desc": "Minesweeper", "icon": "185a3cffff3c5a18"},
-  {"name": "pacman", "title": "PAC-MAN", "desc": "Pellet maze chase", "icon": "3c7efcf8f8fc7e3c"},
   {"name": "pong", "title": "PONG", "desc": "Paddle duel vs CPU", "icon": "0002024280808000"},
   {"name": "snake", "title": "SNAKE", "desc": "Arcade classic", "icon": "0078487e427e0000"}
 ]

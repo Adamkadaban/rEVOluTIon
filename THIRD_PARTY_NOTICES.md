@@ -10,19 +10,6 @@ Independent Evo implementation inspired by ChessCE v1.2 by Matt "MateoConLechuga
 Waltz, whose engine credits H.G. Muller. No ChessCE or micro-Max source or
 artwork is included. The upstream project did not include a license file.
 
-## Pac-Man
-
-Inspired by Pac-Man CE 1.2 by Matt "MateoConLechuga" Waltz (September 2016).
-Upstream archive: https://www.cemetech.net/downloads/files/1305
-The upstream ReadMe.txt grants:
-
-> SOURCE ######
-> Feel free to use it in any way you see fit. Go crazy.
-
-The app credits Matt Waltz. Pac-Man is a trademark of Bandai Namco
-Entertainment. This is an unofficial fan implementation and is not affiliated
-with or endorsed by Bandai Namco.
-
 ## 2048
 
 Original Evo implementation of the 2048 puzzle. The game concept and name come

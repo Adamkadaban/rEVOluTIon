@@ -2,7 +2,7 @@
 
 <img src="./web/images/rEVOluTIon.gif" width="480" alt="The rEVOluTIon logo on a glowing red and amber segmented LED display. Punched tape scrolls behind EVO and TI, showing the ARM Thumb instructions 2041, 2152, and 224D. A decimal point blinks 'ARM' in Morse code.">
 
-rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with ten built-in apps, and includes tools for making your own.
+rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine built-in apps, and includes tools for making your own.
 
 Supported firmware: OS 7.0.0.3996. OS 7.1 is not supported yet.
 
@@ -30,7 +30,7 @@ git clone https://github.com/Adamkadaban/rEVOluTIon.git
 
 ## Choose your apps
 
-The installer lets you pick which of the ten built-in apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
+The installer lets you pick which of the nine built-in apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
 
 Building from source requires an ARM C compiler (`arm-linux-gnueabihf-gcc` or `arm-none-eabi-gcc`) and the LLVM tools `ld.lld`, `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
 

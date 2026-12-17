@@ -90,15 +90,6 @@
       "size": 3161
     },
     {
-      "id": "pacman",
-      "title": "PAC-MAN",
-      "desc": "Pellet maze chase",
-      "icon": "3c7efcf8f8fc7e3c",
-      "file": "apps/pacman.bin",
-      "sha256": "8111aece69e77b863cd296d9545452b142d1ccd3d3e94c8bf6602f029f243715",
-      "size": 7716
-    },
-    {
       "id": "pong",
       "title": "PONG",
       "desc": "Paddle duel vs CPU",
