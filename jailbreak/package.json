@@ -7,7 +7,7 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "082d2eba5c5e148c31cd314da599ddc2e7b7f19af777eccae043e5441210b175",
+    "sha256": "fd9e6ac67a9fd31b569e3331fba742ee2cdb6e4668c3f84326f174f7af716ae1",
     "size": 29312
   },
   "alloc": {

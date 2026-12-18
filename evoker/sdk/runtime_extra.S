@@ -37,6 +37,22 @@ backbuf_release:
 bbr_done:
     pop     {r4, pc}
 
+@ Refresh the cached back-buffer pointer from its handle.  Deleting RAM
+@ variables can compact the main heap and move the back buffer.
+backbuf_refresh:
+    push    {r4, lr}
+    adr.w   r4, rt_bb_handle
+    ldr     r0, [r4]
+    cbz     r0, br_done
+    bl      fw_call_resolve
+    cbz     r0, br_done
+    adr.w   r4, rt_bb_ptr
+    str     r0, [r4]
+    adr.w   r4, api_table
+    str     r0, [r4]
+br_done:
+    pop     {r4, pc}
+
 api_present:
     movs    r0, #0
     movs    r1, #240
