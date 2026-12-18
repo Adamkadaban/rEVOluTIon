@@ -2,6 +2,9 @@
 
 <img src="./web/images/rEVOluTIon.gif" width="480" alt="The rEVOluTIon logo on a glowing red and amber segmented LED display. Punched tape scrolls behind EVO and TI, showing the ARM Thumb instructions 2041, 2152, and 224D. A decimal point blinks 'ARM' in Morse code.">
 
+> [!NOTE]
+> I've been made aware that the broader TI calculator community is also working on a standardized jailbreak, toolchain, and emulator for the TI-84 Evo that will be released soon. Once that ecosystem is released, I'll link to it here as the recommended path for general development.
+
 rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine apps, and includes tools for making your own.
 
 Supported firmware: 
@@ -11,8 +14,7 @@ Supported firmware:
 
 ## Install
 
-> [!NOTE]
-> Back up anything important before you start. rEVOluTIon is not affiliated with Texas Instruments. Use at your own risk.
+**Back up anything important before you start. rEVOluTIon is not affiliated with Texas Instruments. Use at your own risk.**
 
 1. Download the latest rEVOluTIon ZIP from the [Releases page](https://github.com/Adamkadaban/rEVOluTIon/releases/latest) and extract it.
 2. Plug the TI-84 Evo into your computer with a USB-C data cable and turn it on. Leave it on the home grid (the screen with the app icons).

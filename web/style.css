@@ -1951,3 +1951,10 @@ pre.command {
 input[type="radio"] {
     color-scheme: dark;
 }
+.hero-note {
+    max-width: 620px;
+    margin: 24px auto 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: #a8968c;
+}
