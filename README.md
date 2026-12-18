@@ -7,7 +7,7 @@ rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER
 Supported firmware: 
 - 7.0.0.3996 (device confirmation)
 - 7.1.0.4421 (device confirmation)
-- 7.1.0.4404 (provisional, [emulator](https://github.com/Adamkadaban/evo-emulator/) configmation)
+- 7.1.0.4404 (provisional, [emulator](https://github.com/Adamkadaban/evo-emulator/) confirmation)
 
 ## Install
 
