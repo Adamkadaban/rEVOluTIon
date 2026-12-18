@@ -164,6 +164,8 @@ def build_alloc_payload():
             prof["row_source_cell"], prof["stock_row_table"],
             prof["app_dir"], prof["free"], prof["alloc"], prof["resolve"],
             prof["stock_row_count"] * 16 + 6,
+            prof["alloc_type"],
+            prof["alloc_guard"],
         ]
         out.append('    .word   ' + ', '.join(f'0x{w:X}' for w in words))
     out += [
@@ -197,7 +199,7 @@ def build_alloc_payload():
            '    cmp     r0, r11',
            '    beq     sp_found',
            'sp_next:',
-           '    adds    r5, r5, #40',
+           '    adds    r5, r5, #48',
            '    subs    r8, r8, #1',
            '    b       sp_loop',
            'ap_fail:',
@@ -231,7 +233,16 @@ def build_alloc_payload():
            '    ldr     r3, [r5, #24]',
            '    blx     r3',
            'no_prev:',
-           '    movs    r0, #1',
+           '    @ 7.0 needs a small guard block above the resident; 7.1 does not.',
+           '    ldr     r0, [r5, #44]',
+           '    cbz     r0, no_guard',
+           '    movs    r0, #3',
+           '    movs    r1, #16',
+           '    ldr     r3, [r5, #28]',
+           '    blx     r3',
+           'no_guard:',
+           '    @ Allocate the resident from the downward heap (type 3).',
+           '    ldr     r0, [r5, #40]',
            '    mov     r1, r10',
            '    ldr     r3, [r5, #28]',
            '    blx     r3',
@@ -405,10 +416,14 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
     # Keep the resident image small enough that Python's startup heap still fits.
     # Move up to five largest selected apps to archive dynamic slots, always
     # leaving at least one built-in app resident.
-    archive_count = min(5, max(0, len(app_entries) - 1))
+    archive_candidates = [
+        entry for entry in app_entries
+        if built_sizes[entry['id']] <= evopack.DYN_CODE_MAX
+    ]
+    archive_count = min(5, max(0, len(app_entries) - 1), len(archive_candidates))
     archive_ids = {
         entry['id'] for entry in sorted(
-            app_entries, key=lambda e: (-built_sizes[e['id']], e['id'])
+            archive_candidates, key=lambda e: (-built_sizes[e['id']], e['id'])
         )[:archive_count]
     }
     archive_order = [entry['id'] for entry in app_entries if entry['id'] in archive_ids]

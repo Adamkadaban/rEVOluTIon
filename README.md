@@ -4,7 +4,10 @@
 
 rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine apps, and includes tools for making your own.
 
-Supported firmware: OS 7.0.0.3996, 7.1.0.4421, and 7.1.0.4404. Confirmed on real TI-84 Evo hardware with OS 7.0.0.3996 and 7.1.0.4421; OS 7.1.0.4404 is validated in the emulator.
+Supported firmware: 
+- 7.0.0.3996 (device confirmation)
+- 7.1.0.4421 (device confirmation)
+- 7.1.0.4404 (provisional, [emulator](https://github.com/Adamkadaban/evo-emulator/) configmation)
 
 ## Install
 
@@ -18,9 +21,9 @@ Supported firmware: OS 7.0.0.3996, 7.1.0.4421, and 7.1.0.4404. Confirmed on real
    - Linux / macOS: `python3 installer/install.py`
    - Windows: `py installer\install.py`
 5. Follow the on-screen prompts to choose your apps and install EVOKER.
-6. Open EVOKER from the HELP page of the home grid.
+6. Open EVOKER from the home grid.
 
-After a reboot, open PRGM > 2: Python App and run EVOSETUP to restore EVOKER.
+After a reboot, open the Python App and run EVOSETUP to restore EVOKER.
 
 If you prefer to build from source, clone the repository instead of downloading the release ZIP:
 
@@ -52,7 +55,7 @@ To dump the readable OS/app and platform flash regions over USB:
 python3 installer/dump_flash.py --output-dir evo-flash-dump
 ```
 
-Leave the calculator on the home grid. The tool captures overlapping chunks so the battery and cursor overlays cannot corrupt the dump, and writes the images plus a manifest.
+Leave the calculator on the home grid. If EVOKER is installed, this opens Python File Manager and consumes the archived PY2RAM/EVOSETUP staging; rerun EVOSETUP afterward.
 
 ## Recovery
 

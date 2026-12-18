@@ -7,13 +7,13 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "913b46ef8ab54b6fe29c97afc6003b3a15b2642dafbc5435313b4a1f99f54e03",
+    "sha256": "082d2eba5c5e148c31cd314da599ddc2e7b7f19af777eccae043e5441210b175",
     "size": 29312
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "e405eb8d211513e3cea2c7bb16e0f812329a2274386a0603f540d11733238b0b",
-    "size": 620
+    "sha256": "ac7b747e0ac89253dd3921959cf1a1403171d81c1ec31d047e94b304d30bf26d",
+    "size": 664
   },
   "assets": {
     "icon_n": {

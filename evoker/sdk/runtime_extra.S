@@ -517,7 +517,8 @@ pi_rows:
     ldr     r1, [r8, #HDR_META_OFF]
     add     r0, r6, r1
     str     r0, [r2, #0]
-    movw    r0, #0x055D
+    movs    r12, #31              @ FW_IDX_HOME_TITLE_ID
+    bl      fw_get_slot
     strh    r0, [r2, #4]
     movw    r0, #0xE0D5
     strh    r0, [r2, #6]
@@ -614,7 +615,7 @@ pi_apps_done:
     movs    r1, #0
     strb    r1, [r0]
     @ install title override
-    bl      persist_install_title
+    bl      persist_restore_stock_locale
     @ keep EVOSETUP/EVOA..EVOZ and PY2RAM archived for the next post-reboot launch
     bl      persist_rearchive_ram
     bl      persist_recreate_py2ram

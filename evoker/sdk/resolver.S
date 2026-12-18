@@ -39,7 +39,7 @@
     .equ FW_OFF_STOCK_BOARD,    112
     .equ FW_OFF_SPINNER,        116
     .equ FW_OFF_SECOND_MOD,     120
-    .equ FW_OFF_LOCALE_BYTES,   124
+    .equ FW_OFF_HOME_TITLE_ID,  124
     .equ FW_OFF_ROW_COUNT,      128
     .equ FW_OFF_MODE_QA_ID,     132
     .equ FW_OFF_MODULE_CLASS,   136
@@ -57,7 +57,7 @@
     .equ FW_IDX_STOCK_BOARD,  28
     .equ FW_IDX_SPINNER,      29
     .equ FW_IDX_SECOND_MOD,   30
-    .equ FW_IDX_LOCALE_BYTES, 31
+    .equ FW_IDX_HOME_TITLE_ID, 31
     .equ FW_IDX_ROW_COUNT,    32
     .equ FW_IDX_MODE_QA_ID,   33
     .equ FW_IDX_MODULE_CLASS, 34

@@ -30,6 +30,21 @@ pfb_found:
     mov     r0, r4
     pop     {r4-r6, pc}
 
+@ Restore the stock locale pointer if it was redirected to a resident table.
+persist_restore_stock_locale:
+    push    {r4, lr}
+    movs    r12, #20              @ FW_IDX_LOCALE_PTR
+    bl      fw_get_slot
+    mov     r4, r0
+    ldr     r0, [r4]
+    bl      persist_find_bank
+    cbnz    r0, prsl_done
+    movs    r12, #22              @ FW_IDX_LOCALE_EN
+    bl      fw_get_slot
+    str     r0, [r4]
+prsl_done:
+    pop     {r4, pc}
+
 persist_install_title:
     push    {r3-r7, lr}
     movs     r12, #20              @ FW_IDX_LOCALE_PTR
@@ -402,21 +417,7 @@ persist_uninstall:
     movs    r1, #0
     strb    r1, [r0]
 pu_restore_title:
-    movs     r12, #20              @ FW_IDX_LOCALE_PTR
-    bl      fw_get_slot
-    mov     r4, r0                @ locale pointer cell
-    ldr     r0, [r4]
-    adr.w   r2, persist_title_table
-    cmp     r0, r2
-    bne     pu_done
-    adr.w   r2, persist_state
-    ldr     r0, [r2]
-    bl      persist_find_bank
-    cbnz    r0, pu_store_title
-    movs     r12, #22              @ FW_IDX_LOCALE_EN
-    bl      fw_get_slot
-pu_store_title:
-    str     r0, [r4]
+    bl      persist_restore_stock_locale
 pu_done:
     pop     {r4, pc}
 

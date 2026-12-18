@@ -24,7 +24,7 @@ To install that single app without rebuilding EVOKER:
 
     python3 ../installer/install.py --app myapp.bin --title "MY APP" --desc "Short description"
 
-`--title` defaults to the filename, `--icon` takes 16 hex digits, and `--slot` picks an archive slot (`a`..`p`). App binaries up to 16 KiB can be installed this way. You can also pack a standalone `.evapp` file with `evoker/tools/pack_app.py` and pass it to `--app` without metadata flags.
+`--title` defaults to the filename, `--icon` takes 16 hex digits, and `--slot` picks an archive slot (`a`..`p`). App binaries up to 8 KiB can be installed this way. You can also pack a standalone `.evapp` file with `evoker/tools/pack_app.py` and pass it to `--app` without metadata flags.
 
 See the comments in `evo_api.h` and `evo_lib.h` for available functions. Working examples are in `../apps`.
 

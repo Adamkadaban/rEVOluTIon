@@ -537,6 +537,7 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
             PY2RAM_TOKENS,
             _source_container("PY2RAM", py2ram_source, PY2RAM_TOKENS),
         )
+        ui.done(f"Stored EVOKER and {len(modules)} data module(s) in archive")
         managed_archive = list(package.get("archive_apps", []))
         for idx in range(len(managed_archive)):
             delete_archive_name(_name_tokens(evopack.APP_SLOTS[idx]))
@@ -547,11 +548,9 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
                 str(JAILBREAK / app["file"]), app["title"], app["desc"],
                 app.get("icon"), slot, ui,
             )
-        ui.done(f"Stored EVOKER, {len(modules)} data module(s), and "
-                f"{len(archive_ids)} archive app(s)")
 
         ui.ask(
-            "On the calculator, open PRGM > 2: Python App, select EVOSETUP, "
+            "On the calculator, open the Python App, select EVOSETUP, "
             "and press Enter to run it. Press Enter here once it finishes and "
             "you are back on the home grid."
         )
@@ -574,7 +573,16 @@ def _existing_app_slots() -> set[str]:
     }
 
 
-def _pick_app_slot(slot: str | None, existing: set[str] | None = None) -> str:
+def _reserved_archive_slots() -> set[str]:
+    try:
+        package = evopack.load_package(JAILBREAK)
+    except Exception:
+        return set(evopack.APP_SLOTS[:5])
+    return set(evopack.APP_SLOTS[:len(package.get("archive_apps", []))])
+
+
+def _pick_app_slot(slot: str | None, existing: set[str] | None = None,
+                   reserved: set[str] | None = None) -> str:
     slots = evopack.APP_SLOTS
     if slot:
         name = slot.lower()
@@ -585,10 +593,11 @@ def _pick_app_slot(slot: str | None, existing: set[str] | None = None) -> str:
         return name
     if existing is None:
         existing = _existing_app_slots()
-    for name in slots:
-        if name not in existing:
+    reserved = reserved or set()
+    for name in reversed(slots):
+        if name not in existing and name not in reserved:
             return name
-    raise InstallError("all EVOKER app slots are full; choose a slot with --slot")
+    raise InstallError("all free EVOKER app slots are full; choose a slot with --slot")
 
 
 def install_app(app_file: str, title: str | None, desc: str | None,
@@ -613,7 +622,8 @@ def install_app(app_file: str, title: str | None, desc: str | None,
             data = evopack.build_app_package(raw, title, desc, icon)
         except ValueError as exc:
             raise InstallError(str(exc)) from exc
-    name = _pick_app_slot(slot, None if slot else _existing_app_slots())
+    name = _pick_app_slot(slot, None if slot else _existing_app_slots(),
+                         _reserved_archive_slots())
     label = data[12:28].split(b"\0", 1)[0].decode("ascii", "replace")
     tokens = _name_tokens(name)
     try:
@@ -752,7 +762,7 @@ def main(argv=None) -> int:
                 "  EVOKER is installed for this session.",
                 "",
                 "  Open EVOKER from the HELP page of the home grid.",
-                "  After a reboot, open PRGM > 2: Python App, run EVOSETUP,",
+                "  After a reboot, open the Python App, run EVOSETUP,",
                 "  then open EVOKER from the HELP page again.",
                 "",
                 "  " + dim("Recovery: reboot to return to stock. If stuck, hold ALPHA + E + ENTER,"),
@@ -789,7 +799,7 @@ def main(argv=None) -> int:
     print(
         "\nDone! EVOKER is installed for this session.\n"
         "You can open EVOKER from the HELP page of the home grid.\n"
-        "After a reboot, open PRGM > 2: Python App and run EVOSETUP again."
+        "After a reboot, open the Python App and run EVOSETUP again."
     )
     return 0
 

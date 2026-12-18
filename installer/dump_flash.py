@@ -20,7 +20,9 @@ captures the framebuffer with overlapping chunks:
   deterministic and does not depend on sleeps or cursor blink timing.
 
 Only the readable OS/app and platform ranges are dumped; BL1/BL2/secure
-regions are protected by TrustZone and are not accessed.
+regions are protected by TrustZone and are not accessed. If EVOKER is already
+installed, opening Python File Manager consumes the archived PY2RAM/EVOSETUP
+staging; rerun EVOSETUP afterward to restore it.
 """
 from __future__ import annotations
 
@@ -148,7 +150,7 @@ def open_file_manager(client):
 
 
 def choose_script_name(client):
-    """Pick a free archive script name and its sorted File Manager row."""
+    """Pick a free RAM script name and its sorted File Manager row."""
     try:
         entries = client.list_files()
         existing = sorted(

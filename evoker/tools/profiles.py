@@ -17,7 +17,7 @@ FIELDS = [
     "row_source_cell", "stock_row_table", "row_rebuild_flag",
     "app_dir", "python_metadata", "stock_board_table",
     "spinner_byte", "second_modifier_byte",
-    "locale_bank_bytes", "stock_row_count", "mode_quick_access_id",
+    "home_title_id", "stock_row_count", "mode_quick_access_id",
     "module_class", "descriptor_id",
 ]
 FIELD_INDEX = {name: i for i, name in enumerate(FIELDS)}
@@ -36,7 +36,7 @@ def module_type_for_os(os_version):
     except KeyError as exc:
         raise ValueError(f"unsupported OS version: {os_version}") from exc
 
-def _p(**kwargs):
+def _p(alloc_type=3, guard=False, **kwargs):
     values = {
         "board_cell": 0x2009B100,
     }
@@ -47,10 +47,12 @@ def _p(**kwargs):
     extra = set(values) - set(FIELDS)
     if extra:
         raise ValueError("unknown profile fields: " + ", ".join(sorted(extra)))
+    values["alloc_type"] = alloc_type
+    values["alloc_guard"] = 1 if guard else 0
     return values
 
 COMMON_71 = dict(
-    locale_bank_bytes=0x3868, stock_row_count=16,
+    alloc_type=3, home_title_id=0x0569, stock_row_count=16,
     mode_quick_access_id=0xEC07, module_class=0x12, descriptor_id=0xB7,
     board_cell=0x2009B100, locale_ptr_cell=0x200A7F98,
     row_source_cell=0x200A73CC, row_rebuild_flag=0x200A74F2,
@@ -60,7 +62,7 @@ COMMON_71 = dict(
 
 PROFILES = {
     "7.0.0.3996": _p(
-        os_sig0=0x7, os_sig1=0xF9C, os_id_word=0xE03F6000,
+        guard=True, os_sig0=0x7, os_sig1=0xF9C, os_id_word=0xE03F6000,
         alloc=0x4462D1, resolve=0x4438E9, free=0x443BA5,
         mode_transition=0x4390C9,
         archive_lookup=0x15A185, archive_describe=0x103D31,
@@ -75,7 +77,7 @@ PROFILES = {
         row_rebuild_flag=0x200A40CA, app_dir=0x200A4194,
         python_metadata=0x2009C5FC, stock_board_table=0x1785BC,
         spinner_byte=0x200DC1DA, second_modifier_byte=0x200C72F9,
-        locale_bank_bytes=0x35B0, stock_row_count=14,
+        home_title_id=0x055D, stock_row_count=14,
         mode_quick_access_id=0xEC08, module_class=0x11,
         descriptor_id=0xB7,
     ),
