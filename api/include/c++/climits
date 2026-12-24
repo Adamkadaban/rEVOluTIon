@@ -1,0 +1,4 @@
+#ifndef EVO_CXX_CLIMITS
+#define EVO_CXX_CLIMITS
+#include <limits.h>
+#endif

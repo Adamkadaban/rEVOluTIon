@@ -7,3 +7,7 @@ evoker/build/
 # OS and editor files
 .DS_Store
 Thumbs.db
+examples/*/build/
+examples/*/bin/
+tests/libc/__pycache__/
+/build/

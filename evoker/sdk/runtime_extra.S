@@ -578,7 +578,7 @@ pi_meta:
     ldr     r2, [r8, #HDR_META_OFF]
     add     r0, r6, r2
     str     r0, [r6, #0x94]
-    @ app pointer table
+    @ Compatibility cache only; api_run_app resolves header offsets directly.
     add.w   r4, r8, #HDR_APP_OFFSETS
     movw    r2, #:lower16:APP_PTRS_OFF
     movt    r2, #:upper16:APP_PTRS_OFF
@@ -632,6 +632,7 @@ pi_apps_done:
     strb    r1, [r0]
     @ install title override
     bl      persist_restore_stock_locale
+    bl      persist_install_title
     @ keep EVOSETUP/EVOA..EVOZ and PY2RAM archived for the next post-reboot launch
     bl      persist_rearchive_ram
     bl      persist_recreate_py2ram

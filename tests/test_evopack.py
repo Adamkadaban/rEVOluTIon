@@ -8,12 +8,15 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "evoker" / "tools"))
 
+import evimg  # noqa: E402
 import evopack  # noqa: E402
 import mpypack  # noqa: E402
+import pack_app  # noqa: E402
 
 ALLOC_TEMPLATE_SENTINEL = bytes.fromhex("47f28021c0f20001")
 MPY_REFERENCE = {
@@ -25,6 +28,14 @@ MPY_REFERENCE = {
     3184: (3217, "e1eff072f8d3a8fd8e548e7731a05ed2576365c7ce241e4486fbf5a69d9c2751"),
     16000: (16033, "5009d0fceb3455b616ad53efcc7ae4e77542f8167640bc52317f98b506584f64"),
 }
+
+
+def make_ev2i(image=bytes(range(64)), entry=0, bss=16, fixups=(4, 12), flags=0, version=2):
+    image = bytes(image)
+    fixup_offset = evimg.EV2I_HEADER_SIZE + len(image)
+    header = struct.pack("<4sHH6I", b"EV2I", version, evimg.EV2I_HEADER_SIZE, len(image),
+                         entry, bss, len(fixups), fixup_offset, flags)
+    return header + image + struct.pack(f"<{len(fixups)}I", *fixups)
 
 
 def write_entry(root, rel, data):
@@ -113,8 +124,9 @@ class ComposeTests(unittest.TestCase):
                 order = [app_id for app_id in ("alpha", "beta", "gamma") if app_id in selected]
                 self.assertLess(apps_start, min(icon_n, icon_s, meta, desc, rows, save, font))
                 self.assertEqual(len(resident) % 4, 0)
-                dyn_start = len(resident) - evopack.DYN_CODE_MAX
-                self.assertEqual(resident[dyn_start:], b"\0" * evopack.DYN_CODE_MAX)
+                dyn_start = len(resident) - 0x1F000
+                self.assertEqual(resident[dyn_start:], b"\0" * 0x1F000)
+                self.assertGreaterEqual(dyn_start, font + 95)
 
                 offsets = struct.unpack_from(
                     f"<{count}I", resident, evopack.HEADER_OFF + evopack.HDR_APP_OFFSETS
@@ -149,6 +161,24 @@ class ComposeTests(unittest.TestCase):
                 for start, size in ((meta, evopack.META_SIZE), (desc, evopack.DESC_SIZE),
                                     (rows, evopack.ROWS_SIZE), (save, evopack.SAVE_SIZE)):
                     self.assertEqual(resident[start:start + size], b"\0" * size)
+
+    def test_ev2i_builtin_is_embedded_and_validated(self):
+        package = json.loads(json.dumps(self.package))
+        blob = make_ev2i()
+        package["apps"][0].update(write_entry(self.root, "apps/alpha.bin", blob))
+        (self.root / "package.json").write_text(json.dumps(package))
+        loaded = evopack.load_package(self.root)
+        resident = evopack.compose_resident(self.root, loaded, ["alpha"])
+        offset = struct.unpack_from("<I", resident, evopack.HEADER_OFF + evopack.HDR_APP_OFFSETS)[0]
+        self.assertEqual(offset % 4, 0)
+        self.assertEqual(resident[offset:offset + len(blob)], blob)
+
+        package["apps"][0].update(write_entry(self.root, "apps/alpha.bin", blob[:-1]))
+        (self.root / "package.json").write_text(json.dumps(package))
+        with self.assertRaisesRegex(ValueError, "alpha"):
+            evopack.load_package(self.root)
+        with self.assertRaisesRegex(ValueError, "alpha"):
+            evopack.compose_resident(self.root, package, ["alpha"])
 
     def test_catalog_truncates_long_text(self):
         package = dict(self.package)
@@ -242,43 +272,144 @@ class ComposeTests(unittest.TestCase):
             with self.subTest(os_version=os_version):
                 built, modules, source = evopack.build_install_payload(
                     self.root, self.package, ["alpha"], os_version=os_version)
-                self.assertEqual(len(built), len(evopack.compose_resident(self.root, self.package, ["alpha"])))
-                self.assertEqual(len(modules), math.ceil(len(built) / evopack.CHUNK_SIZE))
-                for _, raw in modules:
-                    self.assertIn(expected_marker, raw[:80])
-                    body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
-                    self.assertEqual(mpypack._PackHelpers.evo_checksum(body), checksum)
-                self.assertIn(b"import evoa", source.encode())
                 self.assertEqual(evopack.profiles.module_type_for_os(os_version), expected_type)
+                if expected_type == 18:
+                    self.assertEqual(len(built), len(evopack.compose_resident(
+                        self.root, self.package, ["alpha"], include_scratch=False)))
+                    self.assertEqual(modules, [])
+                    self.assertIn(b"_R64=", source.encode())
+                    match = re.search(r'_A64="([^"]+)"', source)
+                    self.assertIsNotNone(match)
+                    alloc = base64.b64decode(match.group(1))
+                    self.assertEqual(alloc, evopack.make_alloc_payload(
+                        (self.root / "alloc_payload.bin").read_bytes(), len(built)))
+                else:
+                    self.assertEqual(len(built), len(evopack.compose_resident(self.root, self.package, ["alpha"])))
+                    self.assertEqual(len(modules), math.ceil(len(built) / evopack.CHUNK_SIZE))
+                    for _, raw in modules:
+                        self.assertIn(expected_marker, raw[:80])
+                        body, checksum = raw[:-2], int.from_bytes(raw[-2:], "big")
+                        self.assertEqual(mpypack._PackHelpers.evo_checksum(body), checksum)
+                    self.assertIn(b"import evoa", source.encode())
         with self.assertRaises(ValueError):
             evopack.build_install_payload(self.root, self.package, ["alpha"], os_version="9.9.9.9")
 
 
+class LayoutTests(unittest.TestCase):
+    def test_constants(self):
+        self.assertEqual(evopack.APP_IMAGE_MAX, 0x10000)
+        self.assertEqual(evopack.APP_BSS_MAX, 0xF000)
+        self.assertEqual(evopack.APP_SCRATCH_SIZE, 0x1F000)
+        self.assertEqual(evopack.EV2I_MAX_SIZE, 0x20020)
+        self.assertEqual(evopack.APP_PACKAGE_MAX, 0x20080)
+        self.assertEqual(evopack.APP_HEADER_SIZE, 84)
+        self.assertEqual(evopack.DYNAMIC_OFF, 0x1E30)
+        self.assertEqual(evopack.LAUNCHER_MAX, 0xD30)
+        self.assertEqual(evopack.APPS_START, 0x7280)
+
+
 class AppPackageTests(unittest.TestCase):
-    def test_app_package_roundtrip_and_validation(self):
+    def wrap(self, version, payload):
+        """Build an EVAP blob without validating the payload."""
+        return b"EVAP" + struct.pack("<II", version, len(payload)) + b"\0" * 72 + payload
+
+    def test_v1_roundtrip_and_validation(self):
         code = bytes(range(64))
         blob = evopack.build_app_package(code, "MY APP", "A standalone app",
                                          "0011223344556677")
         self.assertTrue(blob.startswith(b"EVAP"))
         self.assertEqual(evopack.validate_app_package(blob), blob)
-        version, code_len = struct.unpack_from("<II", blob, 4)
-        self.assertEqual((version, code_len), (evopack.APP_VERSION, len(code)))
+        self.assertEqual(struct.unpack_from("<II", blob, 4), (1, len(code)))
         self.assertEqual(blob[evopack.APP_HEADER_SIZE:], code)
         self.assertEqual(blob[12:28].split(b"\0", 1)[0], b"MY APP")
+        parsed = evopack.parse_app_package(blob)
+        self.assertEqual((parsed["version"], parsed["payload"], parsed["ev2i"]), (1, code, None))
+        for args in ((b"", "X", ""), (b"x", "X", "", "not-an-icon"),
+                     (b"x", "X", "", "00112233445566")):
+            with self.assertRaises(ValueError):
+                evopack.build_app_package(*args)
+        for bad in (blob[:-1], blob + b"\0", b"NOPE" + blob[4:], blob[:10]):
+            with self.assertRaises(ValueError):
+                evopack.validate_app_package(bad)
+
+    def test_v1_size_limit(self):
+        blob = evopack.build_app_package(b"x" * 0x10000, "X", "")
+        self.assertEqual(evopack.validate_app_package(blob), blob)
         with self.assertRaises(ValueError):
-            evopack.build_app_package(b"", "X", "")
+            evopack.build_app_package(b"x" * 0x10001, "X", "")
         with self.assertRaises(ValueError):
-            evopack.build_app_package(b"x" * (evopack.DYN_CODE_MAX + 1), "X", "")
+            evopack.validate_app_package(self.wrap(1, b"x" * 0x10001))
         with self.assertRaises(ValueError):
-            evopack.build_app_package(b"x", "X", "", "not-an-icon")
-        with self.assertRaises(ValueError):
-            evopack.build_app_package(b"x", "X", "", "00112233445566")
-        with self.assertRaises(ValueError):
-            evopack.validate_app_package(blob[:-1])
-        with self.assertRaises(ValueError):
-            evopack.validate_app_package(b"NOPE" + blob[4:])
-        with self.assertRaises(ValueError):
-            evopack.validate_app_package(blob[:10])
+            evopack.validate_app_package(self.wrap(1, b""))
+
+    def test_v2_roundtrip(self):
+        image = make_ev2i()
+        blob = evopack.build_app_package(image, "MY APP", "A standalone app",
+                                         "0011223344556677")
+        self.assertEqual(blob[:4], b"EVAP")
+        self.assertEqual(struct.unpack_from("<II", blob, 4), (2, len(image)))
+        self.assertEqual(blob[12:28].split(b"\0", 1)[0], b"MY APP")
+        self.assertEqual(blob[84:], image)
+        self.assertEqual(evopack.validate_app_package(bytearray(blob)), blob)
+        parsed = evopack.parse_app_package(blob)
+        self.assertEqual((parsed["version"], parsed["payload"]), (2, image))
+        self.assertEqual(parsed["catalog"], blob[12:84])
+        self.assertIsNotNone(parsed["ev2i"])
+
+    def test_v2_maximum_size(self):
+        image = make_ev2i(bytes(0x10000), bss=0xF000, fixups=range(0, 0x10000, 4))
+        self.assertEqual(len(image), evopack.EV2I_MAX_SIZE)
+        blob = evopack.build_app_package(image, "BIG", "")
+        self.assertLessEqual(len(blob), evopack.APP_PACKAGE_MAX)
+        self.assertEqual(evopack.validate_app_package(blob), blob)
+
+    def test_v2_rejects_bad_ev2i(self):
+        good = make_ev2i()
+        bad = {
+            "truncated header": good[:20],
+            "truncated fixups": good[:-1],
+            "trailing data": good + b"\0" * 4,
+            "version": make_ev2i(version=3),
+            "flags": make_ev2i(flags=1),
+            "empty image": make_ev2i(b"", fixups=()),
+            "unaligned image": make_ev2i(bytes(66), fixups=()),
+            "oversized image": make_ev2i(bytes(0x10004), fixups=()),
+            "odd entry": make_ev2i(entry=1),
+            "entry out of range": make_ev2i(entry=64),
+            "unaligned bss": make_ev2i(bss=4),
+            "oversized bss": make_ev2i(bss=0xF008),
+            "unaligned fixup": make_ev2i(fixups=(2,)),
+            "fixup out of range": make_ev2i(fixups=(64,)),
+            "unsorted fixups": make_ev2i(fixups=(12, 4)),
+            "duplicate fixups": make_ev2i(fixups=(4, 4)),
+        }
+        for label, image in bad.items():
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    evopack.build_app_package(image, "X", "")
+                with self.assertRaises(ValueError):
+                    evopack.validate_app_package(self.wrap(2, image))
+
+    def test_version_and_payload_must_agree(self):
+        for version, payload in ((1, make_ev2i()), (2, bytes(range(64))),
+                                 (0, b"code"), (3, make_ev2i())):
+            with self.subTest(version=version):
+                with self.assertRaises(ValueError):
+                    evopack.validate_app_package(self.wrap(version, payload))
+
+    def test_pack_app_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            src, out = pathlib.Path(td) / "a.bin", pathlib.Path(td) / "a.evapp"
+            argv = ["pack_app.py", str(src), str(out), "--title", "X"]
+            with mock.patch.object(sys, "argv", argv), mock.patch("builtins.print"):
+                for data, version in ((make_ev2i(), 2), (b"code", 1)):
+                    src.write_bytes(data)
+                    self.assertEqual(pack_app.main(), 0)
+                    self.assertEqual(evopack.parse_app_package(out.read_bytes())["version"], version)
+                out.unlink()
+                src.write_bytes(make_ev2i()[:-1])
+                self.assertEqual(pack_app.main(), 1)
+                self.assertFalse(out.exists())
 
 
 class MpyTests(unittest.TestCase):

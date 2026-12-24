@@ -4,9 +4,9 @@
     .thumb
 
     .equ FW_SLOTS_OFF,          0x23F0
-    .equ FW_SLOT_WORDS,         36
+    .equ FW_SLOT_WORDS,         37
     .equ FW_PROFILES_OFF,       0x7020
-    .equ FW_PROFILE_BYTES,      (36 * 4)
+    .equ FW_PROFILE_BYTES,      (37 * 4)
 
     .equ FW_OFF_OS_SIG0,        0
     .equ FW_OFF_OS_SIG1,        4
@@ -44,6 +44,7 @@
     .equ FW_OFF_MODE_QA_ID,     132
     .equ FW_OFF_MODULE_CLASS,   136
     .equ FW_OFF_DESCRIPTOR_ID,  140
+    .equ FW_OFF_LOCALE_BYTES,   144
 
     .equ FW_IDX_BOARD_CELL,   19
     .equ FW_IDX_LOCALE_PTR,   20
@@ -62,6 +63,7 @@
     .equ FW_IDX_MODE_QA_ID,   33
     .equ FW_IDX_MODULE_CLASS, 34
     .equ FW_IDX_DESCRIPTOR_ID,35
+    .equ FW_IDX_LOCALE_BYTES, 36
 
 fw_resolve:
     push    {r4-r7, lr}

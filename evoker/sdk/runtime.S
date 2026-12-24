@@ -46,6 +46,7 @@ event_entry:
     str     r0, [r4]
     adr.w   r4, rt_dyn_active
     str     r0, [r4]
+    str     r0, [r4, #4]          @ rt_app_active
     bl      fw_resolve
     cbz     r0, ev_other
     @ Drop any cached buffer handle/pointer from a previous session.
@@ -319,15 +320,40 @@ api_run_app:
     adr.w   r12, start
     movw    r3, #:lower16:HEADER_OFF
     movt    r3, #:upper16:HEADER_OFF
-    add     r3, r12, r3
-    ldr     r5, [r3, #HDR_APP_COUNT] @ built-in count
+    add     r6, r12, r3            @ resident header
+    ldr     r5, [r6, #HDR_APP_COUNT] @ built-in count
     cmp     r4, r5
     bhs     ra_dynamic
-    movw    r3, #:lower16:APP_PTRS_OFF
-    movt    r3, #:upper16:APP_PTRS_OFF
-    add     r12, r12, r3
-    ldr     r1, [r12, r4, lsl #2]
-    cbz     r1, ra_fail
+    adds    r3, r6, #HDR_APP_OFFSETS
+    ldr     r2, [r3, r4, lsl #2]   @ image start offset
+    cbz     r2, ra_fail
+    add     r7, r4, #1
+    cmp     r7, r5
+    bhs     ra_last_builtin
+    ldr     r1, [r3, r7, lsl #2]   @ next built-in image offset
+    b       ra_bounded
+ra_last_builtin:
+    ldr     r1, [r6, #HDR_ICON_N_OFF] @ first asset after built-ins
+ra_bounded:
+    subs    r1, r1, r2             @ bytes available to this image
+    blo     ra_fail
+    cmp     r1, #4
+    blo     ra_fail
+    add     r0, r12, r2
+    ldr     r2, [r0]
+    ldr     r3, =0x49325645        @ EV2I
+    cmp     r2, r3
+    bne     ra_legacy
+    cmp     r1, #32
+    blo     ra_fail
+    ldr     r2, [r0, #4]
+    ldr     r3, =0x00200002        @ header size 32, version 2
+    cmp     r2, r3
+    bne     ra_fail
+    bl      run_ev2i
+    b       ra_done
+ra_legacy:
+    orr     r1, r0, #1
     adr.w   r0, api_table
     blx     r1
     b       ra_done
@@ -352,6 +378,7 @@ ra_fail:
     movs    r0, #0
 ra_done:
     pop     {r3-r7, pc}
+    .ltorg
 
     .p2align 1
 fill_round:
@@ -616,6 +643,11 @@ font_ce:
     .org 0xF00
 api_table:
     .space  0x84                  @ AppAPI v5 (132 bytes; v5 adds key_down)
+    .org    0xF84
+rt_scratch_handle:
+    .space  4
+rt_scratch_ptr:
+    .space  4
 
     .org 0xFC0
 rt_os_fb:
@@ -645,6 +677,8 @@ rt_save_loaded:                   @ 0xFEC (RT_SAVE_LOADED_OFF in save_ps.S): bit
 rt_dyn_count:                     @ 0xFF0 (hardcoded in dynamic.S): archive apps found
     .space  4
 rt_dyn_active:                    @ 0xFF4 (hardcoded in dynamic.S): dynamic app running
+    .space  4
+rt_app_active:                    @ 0xFF8: EV2I loader guard
     .space  4
 
 @ ---------------------------------------------------------------------------

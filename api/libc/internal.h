@@ -1,0 +1,27 @@
+/* Private to api/libc; apps should include evo_runtime.h instead. */
+#ifndef EVO_LIBC_INTERNAL_H
+#define EVO_LIBC_INTERNAL_H
+
+#include <stddef.h>
+#include "../include/evo_runtime.h"
+
+/* Filled in by _start. Layout is shared with crt0.S. */
+struct evo_crt_state {
+    AppAPI *api;
+    unsigned char *base;
+    unsigned char *heap_low;
+    unsigned char *heap_high;
+    void *saved_sp;
+    char *argv_end;     /* always NULL; main() receives its address as argv */
+};
+
+extern struct evo_crt_state __evo_crt_state;
+
+void __evo_run_init(void);
+
+/* Draw one character without presenting. */
+void __evo_console_putc(char c);
+/* End of one stdio call: present changed rows if auto-present is on. */
+void __evo_console_end(void);
+
+#endif

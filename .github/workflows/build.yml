@@ -44,7 +44,7 @@ jobs:
           out.parent.mkdir(exist_ok=True)
           include = [
               "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
-              "installer", "evoker", "api", "apps", "jailbreak",
+              "installer", "evoker", "api", "apps", "examples", "jailbreak",
           ]
           skip_parts = {".git", "build", "__pycache__"}
           with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:

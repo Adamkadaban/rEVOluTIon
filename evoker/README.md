@@ -6,7 +6,8 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
 - `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `dynamic.S`, `save_ps.S`,
   `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
   persistence, installable archive apps, Protected Storage save slots, and
-  held-key checks.
+  held-key checks. The app loader uses an inline scratch region on 7.0 and
+  lazily allocates the 124 KiB scratch block from the firmware heap on 7.1.
 - `sdk/resolver.S`: firmware profile selection and OS/board call trampolines.
 - `tools/profiles.py`: per-firmware binding profiles shared by the resident
   and installer tooling.
@@ -14,20 +15,30 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
 - `tools/build_all.py`: builds the launcher, selected apps, resident core,
   and installer package into `jailbreak/`.
 - `tools/evopack.py`: composes a resident image for the selected apps from
-  the prebuilt core and app artifacts, and builds the installer payload.
+  the prebuilt core and app artifacts, and builds the installer payload. Apps
+  are EV2I images embedded as built-ins or wrapped in EVAP v2 archive packages.
+- `tools/evimg.py`: EV2I container parser/builder and ELF relocation extraction.
+- `tools/build_app.py`: compiles an app source into EV2I with the linker script.
 - `tools/new_app.py`: scaffolds a new app under `apps/<name>/<name>.c`.
 - `tools/pack_app.py`: packs a compiled app into one `.evapp` file for single-app install.
+- `tools/convimg.py`, `tools/zx7.py`: convimg-lite asset converter (PNG to
+  CE-style 8bpp sprites/1555 palettes) and ZX7 encoder/decoder used by tooling
+  and tests.
 
-The SDK headers, font tables, linker script, and standalone app build script are
-in `api/`. Bundled apps are in `apps/`. `apps/apps.json` is the source manifest
+The SDK headers, font tables, linker script, standalone app build script, and
+CE-style compatibility layers (`keypadc`, RGB565 `graphx`, `math`, `time`,
+`compression`, minimal C++ headers) are in `api/`. Bundled apps are in `apps/`. `apps/apps.json` is the source manifest
 for app order, titles, descriptions, and icons.
 
 ## Rebuild
 
 Requires an ARM GCC supporting Cortex-M33 (`arm-linux-gnueabihf-gcc` or
-`arm-none-eabi-gcc`) plus `ld.lld`, `llvm-objcopy`, `llvm-objdump`, and
-`llvm-nm` in `PATH`. Set `CC` to override the compiler. `mpy-cross` is not
-needed; payload modules are emitted in Python.
+`arm-none-eabi-gcc`, or Clang) plus `ld.lld` (or GNU ARM `ld`), `llvm-objcopy`,
+`llvm-objdump`, and `llvm-nm` in `PATH`. Set `CC` to override the compiler.
+Apps are linked as relocatable EV2I images: up to 64 KiB initialized image plus
+a separate 60 KiB BSS/heap region at image offset 0x10000, loaded into a 124 KiB
+resident scratch area with word relocation fixups applied at launch. `mpy-cross`
+is not needed; data modules are emitted in Python.
 
     cd /path/to/rEVOluTIon
     python3 evoker/tools/build_all.py

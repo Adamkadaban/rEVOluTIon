@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+"""Build the EVOKER launcher, resident core, selected apps, and installer package.
+
+The launcher is position-independent resident code linked into the core. Apps
+are compiled by build_app.py into EV2I images that the resident loader copies
+to its scratch region and relocates at launch.
+"""
 import argparse, hashlib, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
@@ -20,6 +26,17 @@ ALL_APPS = json.loads((ROOT / 'apps/apps.json').read_text())
 
 LLVM_TOOLS = ['ld.lld', 'llvm-objcopy', 'llvm-objdump', 'llvm-nm']
 CC = None
+
+# The launcher runs in place inside the resident core, so it keeps the flat
+# layout with writable data in the image. api/app.ld is for EV2I apps only.
+LAUNCHER_LD = """SECTIONS {
+  . = 0;
+  .text : { *(.text.entry) *(.text*) *(.rodata*) *(.data*) *(.bss*) }
+  .got : { *(.got) *(.got.*) }
+  ASSERT(SIZEOF(.got) == 0, "launcher requires a GOT; use file-local data")
+  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.ARM.attributes*) *(.note*) }
+}
+"""
 
 
 WINDOWS_EXES = ('.exe', '.cmd', '.bat', '.com')
@@ -88,7 +105,8 @@ def run(cmd, cwd=ROOT):
     return r
 
 
-def build_c(src, out):
+def build_launcher(src, out):
+    """Compile the launcher as raw position-independent resident code."""
     src_path = str((ROOT / src).resolve())
     out_path = str(Path(out).resolve())
     obj = str(Path(out_path).with_suffix('.o'))
@@ -99,7 +117,9 @@ def build_c(src, out):
          '-fno-zero-initialized-in-bss', '-fno-asynchronous-unwind-tables',
          '-fno-unwind-tables', '-fno-common', '-I', str(API), '-I', str(BUILD),
          '-c', src_path, '-o', obj])
-    run(['ld.lld', '-T', str(API / 'app.ld'), '--entry=app_main', '-o', elf, obj])
+    script = BUILD / 'launcher.ld'
+    script.write_text(LAUNCHER_LD)
+    run(['ld.lld', '-T', str(script), '--entry=app_main', '-o', elf, obj])
     run(['llvm-objcopy', '-O', 'binary', elf, out_path])
     rr = run(['llvm-objdump', '-r', obj])
     bad = [l for l in rr.stdout.splitlines() if ('R_ARM_ABS32' in l or 'MOVW_ABS' in l or 'MOVT_ABS' in l)]
@@ -114,6 +134,45 @@ def build_c(src, out):
         print('ERROR: DSP instruction emitted in', src)
         print('\n'.join(dsp[:10]))
         raise SystemExit('compile with -mcpu=cortex-m33+nodsp')
+
+
+def build_app(src, out):
+    """Compile one app with build_app.py and return its validated EV2I bytes."""
+    src_path = (ROOT / src).resolve()
+    out_path = Path(out).resolve()
+    out_path.unlink(missing_ok=True)
+    run([sys.executable, str(TOOLS / 'build_app.py'), str(src_path), str(out_path), '--cc', CC])
+    try:
+        data = out_path.read_bytes()
+        evopack.validate_ev2i_file(data)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f'build_app.py produced no valid EV2I image for {src}: {exc}') from exc
+    return data
+
+
+def select_archive_apps(sizes):
+    """Choose apps to install in archive slots from {app id: EV2I file size}.
+
+    Picks up to five of the largest apps whose EVAP v2 package fits the archive
+    bound, always leaving at least one app resident. Keeps the input order.
+    """
+    candidates = [
+        app_id for app_id, size in sizes.items()
+        if size <= evopack.EV2I_MAX_SIZE
+        and evopack.APP_HEADER_SIZE + size <= evopack.APP_PACKAGE_MAX
+    ]
+    count = min(5, max(0, len(sizes) - 1))
+    chosen = set(sorted(candidates, key=lambda a: (-sizes[a], a))[:count])
+    return [app_id for app_id in sizes if app_id in chosen]
+
+
+def check_sdk_offsets():
+    """Reject SDK sources whose DYNAMIC_OFF disagrees with evopack's layout."""
+    for path in sorted(RUNTIME.glob('*.S')):
+        for value in re.findall(r'^\s*\.equ\s+DYNAMIC_OFF\s*,\s*(\w+)', path.read_text(), re.M):
+            if int(value, 0) != evopack.DYNAMIC_OFF:
+                raise SystemExit(f'{path.name} has DYNAMIC_OFF {value}, '
+                                 f'expected {evopack.DYNAMIC_OFF:#x}')
 
 
 def parse_selection(args):
@@ -267,6 +326,7 @@ def build_core(launcher_size):
     if launcher_size > evopack.LAUNCHER_MAX:
         raise SystemExit(f'launcher size {launcher_size:#x} exceeds reserved '
                          f'{evopack.LAUNCHER_MAX:#x}')
+    check_sdk_offsets()
     runtime = (RUNTIME / 'runtime.S').read_text()
     extra = (RUNTIME / 'runtime_extra.S').read_text()
     runtime = runtime.replace('.include "sdk/runtime_extra.S"', extra)
@@ -278,7 +338,7 @@ def build_core(launcher_size):
     lines.append(f'    .org 0x{evopack.DYNAMIC_OFF:X}')
     lines.append('    .p2align 2')
     lines.append((RUNTIME / 'dynamic.S').read_text())
-    lines.append('    .org 0x2240')
+    lines.append(f'    .org 0x{evopack.RESOLVER_OFF:X}')
     lines.append((RUNTIME / 'resolver.S').read_text())
     lines.append(f'    .org 0x{evopack.HEADER_OFF:X}')
     lines.append('resident_header:')
@@ -321,7 +381,7 @@ def build_core(launcher_size):
         'app_catalog': evopack.CATALOG_OFF,
         'post_install': evopack.POST_INSTALL_OFF,
         'dynamic_scan': evopack.DYNAMIC_OFF,
-        'fw_resolve': 0x2240,
+        'fw_resolve': evopack.RESOLVER_OFF,
         'fw_slots': 0x23F0,
         'api_checkpoint': evopack.PERSIST_API_CHECKPOINT_OFF,
         'app_ptrs': evopack.APP_PTRS_OFF,
@@ -400,8 +460,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         if not src_path.exists():
             raise SystemExit(f'missing source for selected app {name}: {src_path}')
         bin_path = BUILD / f'{name}.bin'
-        build_c(f'apps/{name}/{name}.c', str(bin_path))
-        data = bin_path.read_bytes()
+        data = build_app(f'apps/{name}/{name}.c', bin_path)
         rel = f'apps/{name}.bin'
         (out / rel).write_bytes(data)
         built_sizes[name] = len(data)
@@ -414,19 +473,8 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         })
 
     # Keep the resident image small enough that Python's startup heap still fits.
-    # Move up to five largest selected apps to archive dynamic slots, always
-    # leaving at least one built-in app resident.
-    archive_candidates = [
-        entry for entry in app_entries
-        if built_sizes[entry['id']] <= evopack.DYN_CODE_MAX
-    ]
-    archive_count = min(5, max(0, len(app_entries) - 1), len(archive_candidates))
-    archive_ids = {
-        entry['id'] for entry in sorted(
-            archive_candidates, key=lambda e: (-built_sizes[e['id']], e['id'])
-        )[:archive_count]
-    }
-    archive_order = [entry['id'] for entry in app_entries if entry['id'] in archive_ids]
+    # Archive apps are loaded from flash into the shared scratch region.
+    archive_order = select_archive_apps(built_sizes)
 
     package = {
         'format': evopack.PACKAGE_FORMAT,
@@ -468,7 +516,7 @@ def main():
     check_tools(CC)
     BUILD.mkdir(exist_ok=True)
 
-    build_c('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'))
+    build_launcher('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'))
     launcher_size = (BUILD / 'launcher.bin').stat().st_size
     print('launcher', launcher_size, 'bytes at', hex(evopack.LAUNCHER_OFF))
     core = build_core(launcher_size)

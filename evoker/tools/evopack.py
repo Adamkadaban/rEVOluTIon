@@ -2,10 +2,18 @@
 """Assemble an EVOKER resident image from prebuilt core and app binaries.
 
 The resident layout is fixed up to APPS_START (runtime, launcher, header,
-catalog, persistence/save block). evopack appends only the selected app
-binaries and trailing display/save-cache regions, then patches the fixed
-header in the core. This lets the installer omit unselected apps without
-needing an ARM toolchain or MicroPython mpy-cross.
+catalog, persistence/save block). evopack appends the selected app binaries,
+display/save-cache regions, and for 7.0 the trailing scratch region that holds
+the one running app (64 KiB image + 60 KiB BSS/heap), then patches the fixed
+header in the core. On 7.1 (type-18 modules) the resident is built core-only:
+the loader allocates the 0x1F000 scratch lazily on first app launch, so the
+Python installer does not need to hold both the installer source and the
+whole app RAM region during EVOSETUP. This lets the installer omit unselected
+apps without needing an ARM toolchain or MicroPython mpy-cross.
+
+App binaries are EV2I containers (see evimg.py) or legacy raw code. Single-app
+archive packages wrap either one behind an 84-byte EVAP prefix: version 2
+carries a complete EV2I container, version 1 carries raw code.
 """
 from __future__ import annotations
 
@@ -19,6 +27,7 @@ TOOLS = pathlib.Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import evimg
 import mkdev
 import mpypack
 import profiles
@@ -30,14 +39,22 @@ SUPPORTED_OS_VERSIONS = profiles.SUPPORTED_OS_VERSIONS
 MAX_APPS = 16                       # built-in app offsets fit in the resident header
 CATALOG_CAPACITY = 32              # built-in + installable archive apps
 CHUNK_SIZE = 16000
-DYN_CODE_MAX = 0x2000              # trailing resident scratch buffer for one archive app
+APP_IMAGE_MAX = evimg.APP_IMAGE_MAX        # 0x10000: initialized image, or legacy raw code
+APP_BSS_MAX = evimg.APP_BSS_MAX            # 0xF000: BSS + heap above the image
+APP_SCRATCH_SIZE = evimg.APP_SCRATCH_SIZE  # 0x1F000: trailing resident region for one running app
+EV2I_MAGIC = evimg.EV2I_MAGIC
+EV2I_HEADER_SIZE = evimg.EV2I_HEADER_SIZE
+EV2I_MAX_SIZE = evimg.EV2I_MAX_SIZE        # 0x20020: largest EV2I container
+APP_PACKAGE_MAX = evimg.APP_PACKAGE_MAX    # 0x20080: upper bound for one archive payload
 APP_SLOTS = tuple(f"evp{chr(ord('a') + i)}" for i in range(16))
 APP_MAGIC = b"EVAP"                # installed archive app payload magic
-APP_VERSION = 1
+APP_VERSION_RAW = 1                # payload is legacy raw code, entered at offset 0
+APP_VERSION_EV2I = 2               # payload is one complete EV2I container
 
 LAUNCHER_OFF = 0x1100
-LAUNCHER_MAX = 0xF00               # leave 0x2000..0x2500 for dynamic.S
-DYNAMIC_OFF = 0x2000
+LAUNCHER_MAX = 0xD30               # ends where dynamic.S starts
+DYNAMIC_OFF = 0x1E30               # app loader; must end before RESOLVER_OFF
+RESOLVER_OFF = 0x2240              # resolver.S
 HEADER_OFF = 0x2500
 HEADER_SIZE = 0x80
 CATALOG_OFF = 0x2580
@@ -51,6 +68,14 @@ PERSIST_API_CHECKPOINT_OFF = PERSIST_OFF + 0x560   # legacy no-op api_checkpoint
 APP_PTRS_OFF = PERSIST_OFF + 0x3F00                # relocated app entry pointers
 KEY_DOWN_OFF = PERSIST_OFF + 0x3F40                # key_down.S (held-key check)
 SAVE_PS_OFF = PERSIST_OFF + 0x3F80                 # save_ps.S (Protected Storage save slots)
+if APP_IMAGE_MAX + APP_BSS_MAX != APP_SCRATCH_SIZE:
+    raise RuntimeError("layout error: image/bss/scratch mismatch")
+if APP_HEADER_SIZE + EV2I_MAX_SIZE > APP_PACKAGE_MAX:
+    raise RuntimeError("layout error: app package bound too small")
+if LAUNCHER_OFF + LAUNCHER_MAX != DYNAMIC_OFF:
+    raise RuntimeError("layout error: launcher/dynamic mismatch")
+if not DYNAMIC_OFF < RESOLVER_OFF < HEADER_OFF:
+    raise RuntimeError("layout error: dynamic/resolver/header order")
 if HEADER_OFF + HEADER_SIZE != CATALOG_OFF:
     raise RuntimeError("layout error: header/catalog mismatch")
 if CATALOG_OFF + CATALOG_SIZE != PERSIST_OFF:
@@ -117,6 +142,36 @@ def _read_verified(package_dir, entry):
         size = entry["size"]
         if not isinstance(size, int) or isinstance(size, bool) or size != len(data):
             raise ValueError(f"size check failed for {rel}")
+    return data
+
+
+def is_ev2i(data):
+    """Return True if data carries the EV2I magic (it may still be malformed)."""
+    return bytes(data[:len(EV2I_MAGIC)]) == EV2I_MAGIC
+
+
+def validate_ev2i_file(data):
+    """Validate that data is exactly one EV2I container and return its metadata."""
+    data = bytes(data)
+    if len(data) > EV2I_MAX_SIZE:
+        raise ValueError(f"EV2I image is too large (max {EV2I_MAX_SIZE} bytes)")
+    meta = evimg.validate_ev2i(data)
+    fixup_count, fixup_offset = struct.unpack_from("<II", data, 0x14)
+    if len(data) != fixup_offset + 4 * fixup_count:
+        raise ValueError("EV2I image length does not match its header")
+    return meta
+
+
+def _read_app(package_dir, app):
+    """Read a built-in app binary: a valid EV2I container or legacy raw code."""
+    data = _read_verified(package_dir, app)
+    if not data:
+        raise ValueError(f"app binary is empty: {app['id']}")
+    if is_ev2i(data):
+        try:
+            validate_ev2i_file(data)
+        except ValueError as exc:
+            raise ValueError(f"invalid EV2I app {app['id']}: {exc}") from exc
     return data
 
 
@@ -196,8 +251,7 @@ def load_package(package_dir):
     if len(spacing) < 95:
         raise ValueError("font spacing table must be at least 95 bytes")
     for app in apps:
-        if not _read_verified(package_dir, app):
-            raise ValueError(f"app binary is empty: {app['id']}")
+        _read_app(package_dir, app)
     return package
 
 
@@ -274,7 +328,7 @@ def partition_apps(package, selected_ids):
     return resident_ids, archive_ids
 
 
-def compose_resident(package_dir, package, selected_ids):
+def compose_resident(package_dir, package, selected_ids, include_scratch=True):
     apps = package["apps"]
     selected_set = set(selected_ids)
     known = {a["id"] for a in apps}
@@ -302,10 +356,8 @@ def compose_resident(package_dir, package, selected_ids):
     resident = bytearray(core)
     offsets = []
     for app in selected:
-        data = _read_verified(package_dir, app)
-        if not data:
-            raise ValueError(f"app binary is empty: {app['id']}")
-        pos = align4(len(resident))
+        data = _read_app(package_dir, app)
+        pos = (len(resident) + 7) & ~7
         if pos > len(resident):
             resident.extend(b"\0" * (pos - len(resident)))
         offsets.append(pos)
@@ -318,11 +370,13 @@ def compose_resident(package_dir, package, selected_ids):
     rows_off = _append_region(resident, b"\0" * ROWS_SIZE)
     save_off = _append_region(resident, b"\0" * SAVE_SIZE)
     font_off = _append_region(resident, spacing)
-    # The last region is the scratch buffer for archive-installed apps.
-    cur = align4(len(resident))
+    # Optionally append the inline scratch region. Newer installers omit it
+    # and the loader allocates APP_SCRATCH_SIZE on first app launch.
+    cur = (len(resident) + 7) & ~7
     if cur > len(resident):
         resident.extend(b"\0" * (cur - len(resident)))
-    resident.extend(b"\0" * DYN_CODE_MAX)
+    if include_scratch:
+        resident.extend(b"\0" * APP_SCRATCH_SIZE)
     total = len(resident)
 
     header = bytearray(HEADER_SIZE)
@@ -369,12 +423,37 @@ def _encode_movt(rd, imm16):
     return (hw1 & ~0x80) | 0x80, hw2
 
 
+def _check_app_payload(version, payload):
+    """Validate an EVAP payload for its version; return EV2I metadata or None."""
+    if version == APP_VERSION_EV2I:
+        return validate_ev2i_file(payload)
+    if version != APP_VERSION_RAW:
+        raise ValueError(f"unsupported app package version {version}")
+    if not payload:
+        raise ValueError("app binary is empty")
+    if len(payload) > APP_IMAGE_MAX:
+        raise ValueError(f"app binary is too large (max {APP_IMAGE_MAX} bytes)")
+    if is_ev2i(payload):
+        raise ValueError("EV2I image requires app package version 2")
+    return None
+
+
+def pack_app_payload(version, catalog, payload):
+    """Join an EVAP prefix, a 72-byte catalog entry, and a validated payload."""
+    if len(catalog) != CATALOG_ENTRY_SIZE:
+        raise ValueError(f"catalog entry must be {CATALOG_ENTRY_SIZE} bytes")
+    _check_app_payload(version, payload)
+    return APP_MAGIC + struct.pack("<II", version, len(payload)) + bytes(catalog) + bytes(payload)
+
+
 def build_app_package(code, title, desc, icon=None, spacing=None):
-    """Pack a raw app binary and its launcher metadata into one installable blob."""
+    """Pack an app binary and its launcher metadata into one installable blob.
+
+    An EV2I container is validated and wrapped as EVAP v2. Anything without
+    the EV2I magic is treated as legacy raw code and wrapped as EVAP v1.
+    """
     if not isinstance(code, (bytes, bytearray)) or not code:
         raise ValueError("app binary is empty")
-    if len(code) > DYN_CODE_MAX:
-        raise ValueError(f"app binary is too large (max {DYN_CODE_MAX} bytes)")
     if icon is not None:
         if not isinstance(icon, str) or len(icon) != 16:
             raise ValueError("icon must be 16 hex digits")
@@ -385,22 +464,38 @@ def build_app_package(code, title, desc, icon=None, spacing=None):
     if spacing is None:
         spacing = (TOOLS.parents[1] / "api/font_ce_spacing.bin").read_bytes()
     entry = _catalog_entry({"title": title, "desc": desc, "icon": icon}, spacing)
-    return APP_MAGIC + struct.pack("<II", APP_VERSION, len(code)) + entry + bytes(code)
+    version = APP_VERSION_EV2I if is_ev2i(code) else APP_VERSION_RAW
+    return pack_app_payload(version, entry, code)
+
+
+def parse_app_package(data):
+    """Validate an EVAP v1/v2 package and return its fields.
+
+    Keys: version, catalog (72 bytes), payload (raw code or EV2I bytes), and
+    ev2i (metadata from evimg.validate_ev2i, or None for version 1).
+    """
+    if not isinstance(data, (bytes, bytearray)) or len(data) < APP_HEADER_SIZE:
+        raise ValueError("app package is truncated")
+    if len(data) > APP_PACKAGE_MAX:
+        raise ValueError(f"app package is too large (max {APP_PACKAGE_MAX} bytes)")
+    data = bytes(data)
+    if data[:4] != APP_MAGIC:
+        raise ValueError("app package magic does not match")
+    version, payload_len = struct.unpack_from("<II", data, 4)
+    if len(data) != APP_HEADER_SIZE + payload_len:
+        raise ValueError("app package length does not match its header")
+    payload = data[APP_HEADER_SIZE:]
+    return {
+        "version": version,
+        "catalog": data[12:APP_HEADER_SIZE],
+        "payload": payload,
+        "ev2i": _check_app_payload(version, payload),
+    }
 
 
 def validate_app_package(data):
-    """Validate and return a packed single-app archive payload."""
-    if not isinstance(data, (bytes, bytearray)) or len(data) < APP_HEADER_SIZE:
-        raise ValueError("app package is truncated")
-    if bytes(data[:4]) != APP_MAGIC:
-        raise ValueError("app package magic does not match")
-    version, code_len = struct.unpack_from("<II", data, 4)
-    if version != APP_VERSION:
-        raise ValueError(f"unsupported app package version {version}")
-    if not 0 < code_len <= DYN_CODE_MAX:
-        raise ValueError(f"invalid app code length {code_len}")
-    if len(data) != APP_HEADER_SIZE + code_len:
-        raise ValueError("app package length does not match its header")
+    """Validate a single-app archive payload (EVAP v1 or v2) and return its bytes."""
+    parse_app_package(data)
     return bytes(data)
 
 
@@ -427,6 +522,14 @@ def make_alloc_payload(template, total_size):
 def build_install_payload(package_dir, package, selected_ids, os_version=SUPPORTED_OS):
     module_type = profiles.module_type_for_os(os_version)
     resident_ids, _ = partition_apps(package, selected_ids)
+    if module_type == 18:
+        resident = compose_resident(package_dir, package, resident_ids, include_scratch=False)
+        alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
+        modules = []
+        source = mkdev.build_embedded_source(
+            "evosetup", resident, alloc,
+            POST_INSTALL_OFF, INSTALL_HANDLE_OFF, INSTALL_MARK_OFF, ALLOC_RESULTS_OFF)
+        return resident, modules, source
     resident = compose_resident(package_dir, package, resident_ids)
     alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
     chunks = mkdev.chunk_resident(resident, CHUNK_SIZE)

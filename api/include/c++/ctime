@@ -1,0 +1,7 @@
+#ifndef EVO_CXX_CTIME
+#define EVO_CXX_CTIME
+#include <time.h>
+namespace std {
+using ::clock_t; using ::time_t; using ::clock; using ::time; using ::difftime;
+}
+#endif

@@ -1,0 +1,9 @@
+#ifndef EVO_CXX_CSTDIO
+#define EVO_CXX_CSTDIO
+#include <stdio.h>
+namespace std {
+using ::snprintf; using ::vsnprintf; using ::sprintf; using ::vsprintf;
+using ::printf; using ::vprintf; using ::puts; using ::putchar; using ::perror;
+using ::asprintf; using ::vasprintf;
+}
+#endif

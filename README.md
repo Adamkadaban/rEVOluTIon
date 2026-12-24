@@ -37,7 +37,7 @@ git clone https://github.com/Adamkadaban/rEVOluTIon.git
 
 The installer lets you pick which of the nine built-in apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
 
-Building from source requires an ARM C compiler (`arm-linux-gnueabihf-gcc` or `arm-none-eabi-gcc`) and the LLVM tools `ld.lld`, `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
+Building from source requires an ARM C compiler (`arm-none-eabi-gcc`, `arm-linux-gnueabihf-gcc`, or Clang) and the LLVM tools `ld.lld` (or GNU ARM `ld`), `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
 
 Build a package in `jailbreak/` with the apps you want:
 
@@ -47,7 +47,7 @@ python3 evoker/tools/build_all.py --apps snake,pong
 
 On Windows, use `py evoker\tools\build_all.py --apps snake,pong`. Leave out `--apps` to build every app in the manifest.
 
-To make your own app, see the [SDK guide](api/README.md) and `evoker/tools/new_app.py`.
+App images follow the CE toolchain scale: up to 64 KiB initialized image plus a separate 60 KiB BSS/heap region, with the loader relocating word fixups at launch. The SDK includes a C runtime (`main`, malloc, string/memory, ctype, stdlib, printf and a text console), CE-style compatibility layers (`keypadc`, RGB565 GraphX sprites/drawing, math/time, ZX7 decompression, minimal C++ headers), a convimg-lite asset converter, and a CE-style `Makefile` project layer; see the [SDK guide](api/README.md), `examples/hello`, and `examples/legacy` to make your own app.
 
 ## Dump readable flash
 

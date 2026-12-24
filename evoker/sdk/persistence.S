@@ -8,7 +8,7 @@ persist_state:
     .space  8                       @ [0]: original locale bank ptr; [4]: unused (formerly snapshot armed flag)
 
 @ ---------------------------------------------------------------------------
-@ Install a private title table copy so row text ID 0x55D renders "EVOKER"
+@ Install a private title table copy so the home-title row renders "EVOKER"
 @ without modifying the shared stock locale table in flash.
 @ ---------------------------------------------------------------------------
 @ Find one of the seven base pointers in the ROM locale selector.
@@ -69,7 +69,7 @@ pit_got_src:
     adr.w   r6, persist_title_table
     mov     r0, r4
     mov     r1, r6
-    movs     r12, #31              @ FW_IDX_LOCALE_BYTES
+    movs    r12, #36              @ FW_IDX_LOCALE_BYTES
     bl      fw_get_slot
     lsrs    r6, r0, #2            @ word count; both stock banks are word-aligned
     mov     r0, r4
@@ -79,9 +79,11 @@ pit_copy:
     subs    r6, r6, #1
     bne     pit_copy
     adr.w   r6, persist_title_table
-    adr.w   r0, pi_title
-    movw    r1, #0x1574           @ 0x55D * 4
+    movs    r12, #31              @ FW_IDX_HOME_TITLE_ID
+    bl      fw_get_slot
+    lsls    r1, r0, #2
     add     r1, r6, r1
+    adr.w   r0, pi_title
     str     r0, [r1]
     str     r6, [r5]
     pop.w   {r3-r7, pc}

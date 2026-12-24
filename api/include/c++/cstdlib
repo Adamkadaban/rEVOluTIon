@@ -1,0 +1,13 @@
+#ifndef EVO_CXX_CSTDLIB
+#define EVO_CXX_CSTDLIB
+#include <stdlib.h>
+namespace std {
+using ::malloc; using ::calloc; using ::realloc; using ::free;
+using ::atoi; using ::atol; using ::atoll; using ::strtol; using ::strtoul;
+using ::strtoll; using ::strtoull; using ::qsort; using ::bsearch;
+using ::rand; using ::srand; using ::exit; using ::quick_exit; using ::abort; using ::_Exit;
+using ::atexit; using ::at_quick_exit; using ::abs; using ::labs; using ::llabs;
+inline long abs(long x) { return labs(x); }
+inline long long abs(long long x) { return llabs(x); }
+}
+#endif

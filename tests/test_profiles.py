@@ -20,6 +20,20 @@ class ProfileTests(unittest.TestCase):
         # Profiles start at 0x7020 and must end before APPS_START (0x7280).
         self.assertLessEqual(0x7020 + len(profiles.profile_bytes()), 0x7280)
 
+    def test_locale_bytes_slot_matches_resolver(self):
+        resolver = (REPO / "evoker" / "sdk" / "resolver.S").read_text()
+        persistence = (REPO / "evoker" / "sdk" / "persistence.S").read_text()
+        locale_index = profiles.FIELD_INDEX["locale_bank_bytes"]
+        self.assertEqual(locale_index, 36)
+        self.assertRegex(resolver, rf"FW_IDX_LOCALE_BYTES,\s*{locale_index}\b")
+        self.assertRegex(resolver, rf"FW_SLOT_WORDS,\s*{profiles.WORDS}\b")
+        self.assertRegex(resolver, rf"FW_PROFILE_BYTES,\s*\({profiles.WORDS} \* 4\)")
+        self.assertNotIn("0x1574", persistence)
+        for p in profiles.ordered_profiles():
+            title_end = (p["home_title_id"] + 1) * 4
+            self.assertGreaterEqual(p["locale_bank_bytes"], title_end)
+            self.assertLessEqual(p["locale_bank_bytes"], 0x3868)
+
     def test_module_types_per_os(self):
         self.assertEqual(profiles.module_type_for_os("7.0.0.3996"), 15)
         self.assertEqual(profiles.module_type_for_os("7.1.0.4421"), 18)

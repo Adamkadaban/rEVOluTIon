@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Pack a compiled EVOKER app binary into one installable .evapp file.
 
+An EV2I image (output of build_app.py or api/build_app.sh) is validated and
+packed as EVAP v2. A legacy raw code binary is packed as EVAP v1.
+
 Usage:
     python3 evoker/tools/pack_app.py app.bin app.evapp --title "MY APP" --desc "Short description" [--icon HEX]
 """
@@ -17,7 +20,7 @@ import evopack
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pack an EVOKER app into one .evapp file")
-    parser.add_argument("binary", type=Path, help="compiled app binary")
+    parser.add_argument("binary", type=Path, help="compiled app: EV2I image or legacy raw binary")
     parser.add_argument("output", type=Path, help="output .evapp file")
     parser.add_argument("--title", required=True, help="launcher title")
     parser.add_argument("--desc", default="", help="launcher description")
@@ -29,7 +32,8 @@ def main() -> int:
         print(f"error: {exc}")
         return 1
     args.output.write_bytes(data)
-    print(f"wrote {args.output} ({len(data)} bytes)")
+    version = evopack.parse_app_package(data)["version"]
+    print(f"wrote {args.output} (EVAP v{version}, {len(data)} bytes)")
     return 0
 
 

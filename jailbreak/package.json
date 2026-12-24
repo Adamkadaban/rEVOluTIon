@@ -7,7 +7,7 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "fd9e6ac67a9fd31b569e3331fba742ee2cdb6e4668c3f84326f174f7af716ae1",
+    "sha256": "605a9be6959ba2be49f612a8a4c9afb763ed76f23039adfb6199b799aa0eb3e8",
     "size": 29312
   },
   "alloc": {
@@ -36,7 +36,7 @@
       "desc": "Slide and merge",
       "icon": "7e425a5a5a5a427e",
       "file": "apps/game2048.bin",
-      "sha256": "987c2364618faf356ad1ee0ba9d85d836813691c15a16653df34d2055fd616f5",
+      "sha256": "60e5b7a4c21bdff506ffeda6a08ceb11aaff4d8eb857c80f22345f19b75e8c97",
       "size": 1676
     },
     {
@@ -45,8 +45,8 @@
       "desc": "Falling blocks",
       "icon": "0c0c3c3cf3f3ffff",
       "file": "apps/blocks.bin",
-      "sha256": "e6d14b24d67e7aa38fd62204e439d540395b04c15c4379113d7de004647809cc",
-      "size": 4704
+      "sha256": "22e082bef0b1f210bc28ca6f7728d02a088cedff27a68f90409b5511f5f68376",
+      "size": 4304
     },
     {
       "id": "chess",
@@ -54,8 +54,8 @@
       "desc": "Chess vs CPU",
       "icon": "aa55aa55aa55aa55",
       "file": "apps/chess.bin",
-      "sha256": "dc82a5fee70114937cb2f6a0005a07df88591163499f058be66fca7aed66f53a",
-      "size": 5822
+      "sha256": "f6c441304f78ae96fb87ea8f0ebf75e42170c39a06d159713889709fbac11b25",
+      "size": 5824
     },
     {
       "id": "connect4",
@@ -63,8 +63,8 @@
       "desc": "Four in a row",
       "icon": "18ff81a5a5bdff42",
       "file": "apps/connect4.bin",
-      "sha256": "7ad6239a1903f065594f8e4b1f83156c5e63e3fcdcd9452731bcb8589cf8cbe7",
-      "size": 1616
+      "sha256": "4d272fc1025852a8a5a6cac0b653073b891bbf28c77a1f4ad51eefec516ef4b4",
+      "size": 1656
     },
     {
       "id": "fractals",
@@ -72,8 +72,8 @@
       "desc": "Mandelbrot explorer",
       "icon": "3c7ee7c3c3e77e3c",
       "file": "apps/fractals.bin",
-      "sha256": "58ddcd14bc958a74b3336135104b53d1b5ed0a70255786b84f56d56a7f3ce37b",
-      "size": 2464
+      "sha256": "80593bc3a5c17e0d49a5c8bd0fd49bf62054b329071fa61b3ab574bb18ed132d",
+      "size": 2620
     },
     {
       "id": "gameoflife",
@@ -81,8 +81,8 @@
       "desc": "Conway's Game of Life",
       "icon": "00181806067e7e00",
       "file": "apps/gameoflife.bin",
-      "sha256": "8ab3510094353126b34d78788ef5e7c84529fe5d16362e9e479d31f0ef0fbeba",
-      "size": 3597
+      "sha256": "8af47a05e0a825b7f6a9b01d09f91bccf34fc4cfe33515d5129600606dc5bdd3",
+      "size": 1736
     },
     {
       "id": "mines",
@@ -90,8 +90,8 @@
       "desc": "Minesweeper",
       "icon": "185a3cffff3c5a18",
       "file": "apps/mines.bin",
-      "sha256": "026c245e1d8b94238646baa3cc75cd7947071c1d2d78e8815e3f233d91c601d0",
-      "size": 3161
+      "sha256": "56a8b2a951ab280e51ccacd7ce86d2121fcff14b61e5fa1b48edf9d47878d6cc",
+      "size": 2912
     },
     {
       "id": "pong",
@@ -99,8 +99,8 @@
       "desc": "Paddle duel vs CPU",
       "icon": "0002024280808000",
       "file": "apps/pong.bin",
-      "sha256": "da6e878c6f132accc5c3115fc24e336f1d8ac009338a287362a27a2c9c66d315",
-      "size": 2072
+      "sha256": "af6063dfae1b89c0d2eea21984a6fafed88a27163c7472a4717373e787d0480a",
+      "size": 2148
     },
     {
       "id": "snake",
@@ -108,14 +108,14 @@
       "desc": "Arcade classic",
       "icon": "0078487e427e0000",
       "file": "apps/snake.bin",
-      "sha256": "ec1769bd9663df51a948f6cac92a40ce7da1034ec2e29fb0259683f7d383c0cb",
-      "size": 6360
+      "sha256": "00549e04e953e114351ecf0651059cc2753ac4f5a26bf3871dba887205b04b74",
+      "size": 5036
     }
   ],
   "archive_apps": [
     "blocks",
     "chess",
-    "gameoflife",
+    "fractals",
     "mines",
     "snake"
   ]

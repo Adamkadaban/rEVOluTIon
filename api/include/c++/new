@@ -1,0 +1,36 @@
+#ifndef EVO_CXX_NEW
+#define EVO_CXX_NEW
+
+#include <stddef.h>
+#include <stdlib.h>
+
+namespace std {
+struct nothrow_t {
+    explicit nothrow_t() = default;
+};
+inline constexpr nothrow_t nothrow{};
+}
+
+void *operator new(size_t size);
+void *operator new[](size_t size);
+void operator delete(void *ptr) noexcept;
+void operator delete[](void *ptr) noexcept;
+void operator delete(void *ptr, size_t size) noexcept;
+void operator delete[](void *ptr, size_t size) noexcept;
+
+inline void *operator new(size_t, void *p) noexcept { return p; }
+inline void *operator new[](size_t, void *p) noexcept { return p; }
+inline void operator delete(void *, void *) noexcept { }
+inline void operator delete[](void *, void *) noexcept { }
+
+void *operator new(size_t size, const std::nothrow_t &) noexcept;
+void *operator new[](size_t size, const std::nothrow_t &) noexcept;
+void operator delete(void *ptr, const std::nothrow_t &) noexcept;
+void operator delete[](void *ptr, const std::nothrow_t &) noexcept;
+
+namespace std {
+template <class T>
+constexpr T *launder(T *p) noexcept { return p; }
+}
+
+#endif

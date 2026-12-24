@@ -18,7 +18,7 @@ FIELDS = [
     "app_dir", "python_metadata", "stock_board_table",
     "spinner_byte", "second_modifier_byte",
     "home_title_id", "stock_row_count", "mode_quick_access_id",
-    "module_class", "descriptor_id",
+    "module_class", "descriptor_id", "locale_bank_bytes",
 ]
 FIELD_INDEX = {name: i for i, name in enumerate(FIELDS)}
 WORDS = len(FIELDS)
@@ -53,6 +53,7 @@ def _p(alloc_type=3, guard=False, **kwargs):
 
 COMMON_71 = dict(
     alloc_type=3, home_title_id=0x0569, stock_row_count=16,
+    locale_bank_bytes=0x3868,
     mode_quick_access_id=0xEC07, module_class=0x12, descriptor_id=0xB7,
     board_cell=0x2009B100, locale_ptr_cell=0x200A7F98,
     row_source_cell=0x200A73CC, row_rebuild_flag=0x200A74F2,
@@ -78,6 +79,7 @@ PROFILES = {
         python_metadata=0x2009C5FC, stock_board_table=0x1785BC,
         spinner_byte=0x200DC1DA, second_modifier_byte=0x200C72F9,
         home_title_id=0x055D, stock_row_count=14,
+        locale_bank_bytes=0x35B0,
         mode_quick_access_id=0xEC08, module_class=0x11,
         descriptor_id=0xB7,
     ),

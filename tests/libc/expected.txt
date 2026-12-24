@@ -1,0 +1,65 @@
+mode 0
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  many exits 40
+  atexit
+  second dtor
+  first dtor
+  c dtor
+  | mode 0 ready
+  status 42
+mode 1
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  many exits 40
+  atexit
+  second dtor
+  first dtor
+  c dtor
+  | mode 1 ready
+  status 7
+mode 2
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  | mode 2 ready
+  status 9
+mode 3
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  | mode 3 ready
+  status 134
+mode 4
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  wait_key
+  | mode 4 ready
+  | Assertion failed: area == 37
+  | tests/libc/app_main.cpp:87
+  status 134
+mode 5
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  | mode 5 ready
+  status 134
+mode 6
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  quick second
+  quick first
+  | mode 6 ready
+  status 23
+TARGET PASS

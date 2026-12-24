@@ -1,0 +1,4 @@
+#ifndef EVO_CXX_CASSERT
+#define EVO_CXX_CASSERT
+#include <assert.h>
+#endif

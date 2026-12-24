@@ -1,0 +1,176 @@
+/* RGB565 GraphX-compatible graphics layer for Evo apps.
+ * Sprites/palette use CE GraphX 8bpp indexed format; drawing targets the
+ * Evo 320x240 RGB565 framebuffer provided by AppAPI. */
+#ifndef EVO_GRAPHX_H
+#define EVO_GRAPHX_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdlib.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef EVO_UINT24_DEFINED
+#define EVO_UINT24_DEFINED
+typedef uint32_t uint24_t;
+typedef int32_t int24_t;
+#endif
+
+#define GFX_LCD_WIDTH  320
+#define GFX_LCD_HEIGHT 240
+
+typedef enum { gfx_8bpp = 0x27 } gfx_mode_t;
+typedef enum {
+    gfx_tile_no_pow2 = 0, gfx_tile_2_pixel, gfx_tile_4_pixel,
+    gfx_tile_8_pixel, gfx_tile_16_pixel, gfx_tile_32_pixel,
+    gfx_tile_64_pixel, gfx_tile_128_pixel
+} gfx_tilemap_type_t;
+typedef enum { gfx_screen = 0, gfx_buffer } gfx_location_t;
+typedef enum { gfx_text_clip = 1, gfx_text_noclip } gfx_text_options_t;
+
+typedef struct gfx_sprite_t {
+    uint8_t width;
+    uint8_t height;
+    uint8_t data[];
+} gfx_sprite_t;
+
+typedef struct gfx_point_t { int x, y; } gfx_point_t;
+typedef struct gfx_region_t { int xmin, ymin, xmax, ymax; } gfx_region_t;
+
+typedef struct gfx_tilemap_t {
+    uint8_t *map;
+    gfx_sprite_t **tiles;
+    uint8_t tile_height;
+    uint8_t tile_width;
+    uint8_t draw_height;
+    uint8_t draw_width;
+    uint8_t type_height;
+    uint8_t type_width;
+    uint8_t height;
+    uint8_t width;
+    uint8_t y_loc;
+    uint24_t x_loc;
+} gfx_tilemap_t;
+
+/* 256 entries in 1555 format (bit 15 = low green bit). */
+extern uint16_t gfx_palette[256];
+
+void gfx_Begin(void);
+void gfx_End(void);
+
+gfx_sprite_t *gfx_AllocSprite(uint8_t width, uint8_t height,
+                              void *(*malloc_routine)(size_t));
+#define gfx_MallocSprite(width, height) gfx_AllocSprite(width, height, malloc)
+#define gfx_UninitedSprite(name, width, height) \
+    uint8_t name##_data[2 + (width) * (height)]; \
+    gfx_sprite_t *name = (gfx_sprite_t *)name##_data
+#define gfx_TempSprite(name, width, height) \
+    uint8_t name##_data[2 + (width) * (height)] = { (width), (height) }; \
+    gfx_sprite_t *name = (gfx_sprite_t *)name##_data
+
+uint8_t gfx_SetColor(uint8_t index);
+uint8_t gfx_SetTransparentColor(uint8_t index);
+void gfx_SetDefaultPalette(gfx_mode_t mode);
+void gfx_SetPalette(const void *palette, uint24_t size, uint8_t offset);
+void gfx_ZeroScreen(void);
+
+void gfx_SetPixel(uint24_t x, uint8_t y);
+uint8_t gfx_GetPixel(uint24_t x, uint8_t y);
+void gfx_FillScreen(uint8_t index);
+void gfx_FillRectangle(int x, int y, int w, int h);
+void gfx_FillRectangle_NoClip(uint24_t x, uint8_t y, uint24_t w, uint8_t h);
+void gfx_Rectangle(int x, int y, int w, int h);
+void gfx_Rectangle_NoClip(uint24_t x, uint8_t y, uint24_t w, uint8_t h);
+void gfx_HorizLine(int x, int y, int len);
+void gfx_HorizLine_NoClip(uint24_t x, uint8_t y, uint24_t len);
+void gfx_VertLine(int x, int y, int len);
+void gfx_VertLine_NoClip(uint24_t x, uint8_t y, uint24_t len);
+void gfx_Line(int x0, int y0, int x1, int y1);
+void gfx_Line_NoClip(uint24_t x0, uint8_t y0, uint24_t x1, uint8_t y1);
+void gfx_Circle(int x, int y, int radius);
+void gfx_Circle_NoClip(uint24_t x, uint24_t y, uint8_t radius);
+void gfx_FillCircle(int x, int y, int radius);
+void gfx_FillCircle_NoClip(uint24_t x, uint24_t y, uint8_t radius);
+void gfx_FillTriangle(int x0, int y0, int x1, int y1, int x2, int y2);
+void gfx_FillTriangle_NoClip(uint24_t x0, uint24_t y0, uint24_t x1,
+                             uint24_t y1, uint24_t x2, uint24_t y2);
+
+void gfx_SetClipRegion(int xmin, int ymin, int xmax, int ymax);
+bool gfx_GetClipRegion(gfx_region_t *region);
+
+void gfx_SetDraw(uint8_t location);
+uint8_t gfx_GetDraw(void);
+void gfx_SwapDraw(void);
+void gfx_Wait(void);
+void gfx_Blit(gfx_location_t src);
+void gfx_BlitLines(gfx_location_t src, uint8_t y_loc, uint8_t num_lines);
+void gfx_BlitRectangle(gfx_location_t src, uint24_t x, uint8_t y,
+                       uint24_t width, uint8_t height);
+#define gfx_SetDrawBuffer() gfx_SetDraw(gfx_buffer)
+#define gfx_SetDrawScreen() gfx_SetDraw(gfx_screen)
+#define gfx_BlitScreen()    gfx_Blit(gfx_screen)
+#define gfx_BlitBuffer()    gfx_Blit(gfx_buffer)
+
+void gfx_Sprite(const gfx_sprite_t *sprite, int x, int y);
+void gfx_Sprite_NoClip(const gfx_sprite_t *sprite, uint24_t x, uint8_t y);
+void gfx_TransparentSprite(const gfx_sprite_t *sprite, int x, int y);
+void gfx_TransparentSprite_NoClip(const gfx_sprite_t *sprite, uint24_t x, uint8_t y);
+void gfx_ScaledSprite_NoClip(const gfx_sprite_t *sprite, uint24_t x, uint8_t y,
+                             uint8_t width_scale, uint8_t height_scale);
+void gfx_ScaledTransparentSprite_NoClip(const gfx_sprite_t *sprite,
+                                        uint24_t x, uint8_t y,
+                                        uint8_t width_scale, uint8_t height_scale);
+gfx_sprite_t *gfx_GetSprite(gfx_sprite_t *sprite_buffer, int x, int y);
+gfx_sprite_t *gfx_FlipSpriteX(const gfx_sprite_t *__restrict sprite_in,
+                              gfx_sprite_t *__restrict sprite_out);
+gfx_sprite_t *gfx_FlipSpriteY(const gfx_sprite_t *__restrict sprite_in,
+                              gfx_sprite_t *__restrict sprite_out);
+
+void gfx_Tilemap(const gfx_tilemap_t *tilemap, uint24_t x_offset, uint24_t y_offset);
+void gfx_Tilemap_NoClip(const gfx_tilemap_t *tilemap, uint24_t x_offset, uint24_t y_offset);
+void gfx_TransparentTilemap(const gfx_tilemap_t *tilemap, uint24_t x_offset, uint24_t y_offset);
+void gfx_TransparentTilemap_NoClip(const gfx_tilemap_t *tilemap,
+                                   uint24_t x_offset, uint24_t y_offset);
+uint8_t *gfx_TilePtr(const gfx_tilemap_t *tilemap, uint24_t x_offset, uint24_t y_offset);
+uint8_t *gfx_TilePtrMapped(const gfx_tilemap_t *tilemap, uint8_t col, uint8_t row);
+#define gfx_SetTile(tilemap, x_offset, y_offset, value) \
+    (*(gfx_TilePtr((tilemap), (x_offset), (y_offset))) = (uint8_t)(value))
+#define gfx_GetTile(tilemap, x_offset, y_offset) \
+    (*(gfx_TilePtr((tilemap), (x_offset), (y_offset))))
+#define gfx_SetTileMapped(tilemap, col, row, value) \
+    (*(gfx_TilePtrMapped((tilemap), (col), (row))) = (uint8_t)(value))
+#define gfx_GetTileMapped(tilemap, col, row) \
+    (*(gfx_TilePtrMapped((tilemap), (col), (row))))
+
+void gfx_SetTextScale(uint8_t width_scale, uint8_t height_scale);
+void gfx_PrintChar(const char c);
+void gfx_PrintInt(int n, uint8_t length);
+void gfx_PrintUInt(unsigned int n, uint8_t length);
+void gfx_PrintString(const char *string);
+void gfx_PrintStringXY(const char *string, int x, int y);
+int gfx_GetTextX(void);
+int gfx_GetTextY(void);
+void gfx_SetTextXY(int x, int y);
+void gfx_SetTextConfig(uint8_t config);
+uint8_t gfx_SetTextFGColor(uint8_t color);
+uint8_t gfx_SetTextBGColor(uint8_t color);
+uint8_t gfx_SetTextTransparentColor(uint8_t color);
+unsigned int gfx_GetStringWidth(const char *string);
+unsigned int gfx_GetCharWidth(const char c);
+uint8_t *gfx_SetFontData(const uint8_t *data);
+uint8_t *gfx_SetCharData(uint8_t index, const uint8_t *data);
+void gfx_SetFontSpacing(const uint8_t *spacing);
+uint8_t gfx_SetFontHeight(uint8_t height);
+void gfx_SetMonospaceFont(uint8_t spacing);
+
+#define gfx_RGBTo1555(r, g, b) \
+    ((uint16_t)(((((r) & 255) >> 3) << 10) | ((((g) & 255) >> 3) << 5) | (((b) & 255) >> 3)))
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
