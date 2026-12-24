@@ -5,7 +5,7 @@
 > [!NOTE]
 > I've been made aware that the broader TI calculator community is also working on a standardized jailbreak, toolchain, and emulator for the TI-84 Evo that will be released soon. Once that ecosystem is released, I'll link to it here as the recommended path for general development.
 
-rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with nine apps, and includes tools for making your own.
+rEVOluTIon is a jailbreak and app launcher for the TI-84 Evo. It installs EVOKER, a custom home screen tile with ten apps, and includes tools for making your own.
 
 Supported firmware: 
 - 7.0.0.3996 (device confirmation)
@@ -35,7 +35,7 @@ git clone https://github.com/Adamkadaban/rEVOluTIon.git
 
 ## Choose your apps
 
-The installer lets you pick which of the nine built-in apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
+The installer lets you pick which of the ten built-in apps to install, including the DOOM NANO raycasting FPS port. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
 
 Building from source requires an ARM C compiler (`arm-none-eabi-gcc`, `arm-linux-gnueabihf-gcc`, or Clang) and the LLVM tools `ld.lld` (or GNU ARM `ld`), `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
 

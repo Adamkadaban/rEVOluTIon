@@ -35,6 +35,40 @@ from 2048 by Gabriele Cirulli, distributed under the MIT License:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
 
+## Doom Nano
+
+The code in `apps/doomnano/doomnano.c` is a port of Doom Nano CE by Alvajoy
+Asante, distributed under the MIT License:
+
+> MIT License
+>
+> Copyright (c) 2026 Alvajoy Asante
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+Doom Nano CE is based on doom-nano for Arduino by daveruiz
+(https://github.com/daveruiz/doom-nano), which did not include a license file
+when checked.
+
+The level map, font, logo and sprites are original to this repository and
+licensed under the GNU GPL v3. None of the upstream map or artwork is included.
+
 ## Font tables
 
 `api/font_ce.bin` and `api/font_ce_spacing.bin` are derived from the GraphX

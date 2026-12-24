@@ -67,6 +67,15 @@
       "size": 1656
     },
     {
+      "id": "doomnano",
+      "title": "DOOM NANO",
+      "desc": "Raycast FPS, 2nd fires",
+      "icon": "81c3ff99ff7e5a24",
+      "file": "apps/doomnano.bin",
+      "sha256": "00454f2030443ce352fa226553ddc7e478a0ca81c7258e1eb7a928cc9f0536a1",
+      "size": 14656
+    },
+    {
       "id": "fractals",
       "title": "FRACTALS",
       "desc": "Mandelbrot explorer",
@@ -115,7 +124,7 @@
   "archive_apps": [
     "blocks",
     "chess",
-    "fractals",
+    "doomnano",
     "mines",
     "snake"
   ]

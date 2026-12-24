@@ -1,0 +1,37 @@
+DOOM NANO for Evo contains work under two licenses.
+
+1. Code: doomnano.c is a port of Doom Nano CE by Alvajoy Asante, which is based
+   on doom-nano for Arduino by daveruiz (https://github.com/daveruiz/doom-nano).
+   Doom Nano CE is under the MIT License, reproduced below. Changes made for
+   the port are under the GNU GPL v3, like the rest of rEVOluTIon.
+
+2. Data: make_data.py and the files it generates, level_data.h and
+   sprite_data.h, are original to rEVOluTIon and are under the GNU GPL v3.
+   They contain no map, font or artwork from Doom Nano CE, doom-nano, or any
+   commercial game.
+
+The GNU GPL v3 is in the LICENSE file at the top of the rEVOluTIon repository.
+
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Alvajoy Asante
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
