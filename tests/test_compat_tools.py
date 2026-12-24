@@ -5,7 +5,14 @@ import sys
 import tempfile
 import unittest
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+try:
+    import yaml  # noqa: F401
+except ImportError:
+    yaml = None
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "evoker" / "tools"))
@@ -32,6 +39,8 @@ class Zx7Tests(unittest.TestCase):
             zx7.decompress(bytes([0x41, 0x88, 0x00, 0x00]))
 
 
+@unittest.skipIf(Image is None or yaml is None,
+                 "Pillow and PyYAML are required for convimg tests")
 class ConvimgTests(unittest.TestCase):
     def run_convimg(self, d, cfg):
         cfg_path = pathlib.Path(d) / "convimg.yaml"

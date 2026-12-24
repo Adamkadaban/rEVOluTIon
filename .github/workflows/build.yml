@@ -26,6 +26,8 @@ jobs:
           llvm-objcopy --version | head -1
           llvm-objdump --version | head -1
           llvm-nm --version | head -1
+      - name: Install Python test dependencies
+        run: python3 -m pip install pillow pyyaml
       - name: Run tests
         run: python3 -m unittest discover -s tests -v
       - name: Build all apps
