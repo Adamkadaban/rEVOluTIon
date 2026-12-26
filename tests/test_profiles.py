@@ -34,6 +34,12 @@ class ProfileTests(unittest.TestCase):
             self.assertGreaterEqual(p["locale_bank_bytes"], title_end)
             self.assertLessEqual(p["locale_bank_bytes"], 0x3868)
 
+    def test_all_profiles_guard_resident_allocation(self):
+        # A guard block is allocated above the resident so the downward heap
+        # does not move the resident during OS heap compaction on app exit.
+        for p in profiles.ordered_profiles():
+            self.assertEqual(p["alloc_guard"], 1, p["os_id_word"])
+
     def test_module_types_per_os(self):
         self.assertEqual(profiles.module_type_for_os("7.0.0.3996"), 15)
         self.assertEqual(profiles.module_type_for_os("7.1.0.4421"), 18)

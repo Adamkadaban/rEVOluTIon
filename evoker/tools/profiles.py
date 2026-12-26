@@ -84,6 +84,7 @@ PROFILES = {
         descriptor_id=0xB7,
     ),
     "7.1.0.4421": _p(
+        guard=True,
         os_sig0=0x107, os_sig1=0x1145, os_id_word=0x0057B142,
         alloc=0x451021, resolve=0x44E1C9, free=0x44EC6D,
         mode_transition=0x443F09,
@@ -100,6 +101,7 @@ PROFILES = {
     # French 7.1 build: USB still reports pkg-version 7.1.0.4421, so the
     # resident selects this profile by its distinct OS signature word.
     "7.1.0.4421-fr": _p(
+        guard=True,
         os_sig0=0x107, os_sig1=0x1145, os_id_word=0x0056F989,
         alloc=0x451CB9, resolve=0x44EE61, free=0x44F8F9,
         mode_transition=0x444BD9,
@@ -114,6 +116,7 @@ PROFILES = {
         **COMMON_71,
     ),
     "7.1.0.4404": _p(
+        guard=True,
         os_sig0=0x107, os_sig1=0x1134, os_id_word=0x0057AD82,
         alloc=0x451011, resolve=0x44E1B9, free=0x44EC5D,
         mode_transition=0x443EF9,
