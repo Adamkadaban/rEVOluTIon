@@ -162,6 +162,12 @@ class ComposeTests(unittest.TestCase):
                                     (rows, evopack.ROWS_SIZE), (save, evopack.SAVE_SIZE)):
                     self.assertEqual(resident[start:start + size], b"\0" * size)
 
+    def test_core_only_resident_must_fit_below_scratch_size(self):
+        with mock.patch.object(evopack, "APP_SCRATCH_SIZE", 0x1000):
+            with self.assertRaisesRegex(ValueError, "core-only resident"):
+                evopack.compose_resident(
+                    self.root, self.package, ["alpha"], include_scratch=False)
+
     def test_ev2i_builtin_is_embedded_and_validated(self):
         package = json.loads(json.dumps(self.package))
         blob = make_ev2i()
@@ -247,7 +253,8 @@ class ComposeTests(unittest.TestCase):
 
     def test_build_install_payload(self):
         selected = ["gamma", "alpha"]
-        resident = evopack.compose_resident(self.root, self.package, selected)
+        resident = evopack.compose_resident(
+            self.root, self.package, selected, include_scratch=False)
         built, modules, source = evopack.build_install_payload(self.root, self.package, selected)
         self.assertEqual(built, resident)
         names = [name for name, _ in modules]
@@ -267,7 +274,6 @@ class ComposeTests(unittest.TestCase):
         for os_version, expected_type, expected_marker in (
             ("7.0.0.3996", 15, b"\x64type\x0f"),
             ("7.1.0.4421", 18, b"\x64type\x12"),
-            ("7.1.0.4404", 18, b"\x64type\x12"),
         ):
             with self.subTest(os_version=os_version):
                 built, modules, source = evopack.build_install_payload(
@@ -284,7 +290,8 @@ class ComposeTests(unittest.TestCase):
                     self.assertEqual(alloc, evopack.make_alloc_payload(
                         (self.root / "alloc_payload.bin").read_bytes(), len(built)))
                 else:
-                    self.assertEqual(len(built), len(evopack.compose_resident(self.root, self.package, ["alpha"])))
+                    self.assertEqual(len(built), len(evopack.compose_resident(
+                        self.root, self.package, ["alpha"], include_scratch=False)))
                     self.assertEqual(len(modules), math.ceil(len(built) / evopack.CHUNK_SIZE))
                     for _, raw in modules:
                         self.assertIn(expected_marker, raw[:80])

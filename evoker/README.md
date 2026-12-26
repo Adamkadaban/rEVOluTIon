@@ -6,8 +6,9 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
 - `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `dynamic.S`, `save_ps.S`,
   `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
   persistence, installable archive apps, Protected Storage save slots, and
-  held-key checks. The app loader uses an inline scratch region on 7.0 and
-  lazily allocates the 124 KiB scratch block from the firmware heap on 7.1.
+  held-key checks. On every supported OS the installer ships a core-only
+  resident and the app loader lazily allocates the 124 KiB scratch block from
+  the firmware heap on first app launch.
 - `sdk/resolver.S`: firmware profile selection and OS/board call trampolines.
 - `tools/profiles.py`: per-firmware binding profiles shared by the resident
   and installer tooling.

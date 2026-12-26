@@ -2,14 +2,17 @@
 """Assemble an EVOKER resident image from prebuilt core and app binaries.
 
 The resident layout is fixed up to APPS_START (runtime, launcher, header,
-catalog, persistence/save block). evopack appends the selected app binaries,
-display/save-cache regions, and for 7.0 the trailing scratch region that holds
-the one running app (64 KiB image + 60 KiB BSS/heap), then patches the fixed
-header in the core. On 7.1 (type-18 modules) the resident is built core-only:
-the loader allocates the 0x1F000 scratch lazily on first app launch, so the
-Python installer does not need to hold both the installer source and the
-whole app RAM region during EVOSETUP. This lets the installer omit unselected
-apps without needing an ARM toolchain or MicroPython mpy-cross.
+catalog, persistence/save block). evopack appends the selected app binaries
+and display/save-cache regions, then patches the fixed header in the core.
+The resident is built core-only on every supported OS: the loader allocates
+the 0x1F000 (124 KiB) scratch region lazily on first app launch, so the Python
+installer does not need to hold both the installer source and the whole app
+RAM region during EVOSETUP. This keeps the installer's single resident
+allocation small enough for the memory available while the Python App is
+running. On 7.0 the resident core is staged in 16,000-byte chunks (type-15
+modules); on 7.1 it is embedded in the source (type-18 builds). This lets the
+installer omit unselected apps without needing an ARM toolchain or MicroPython
+mpy-cross.
 
 App binaries are EV2I containers (see evimg.py) or legacy raw code. Single-app
 archive packages wrap either one behind an 84-byte EVAP prefix: version 2
@@ -370,14 +373,20 @@ def compose_resident(package_dir, package, selected_ids, include_scratch=True):
     rows_off = _append_region(resident, b"\0" * ROWS_SIZE)
     save_off = _append_region(resident, b"\0" * SAVE_SIZE)
     font_off = _append_region(resident, spacing)
-    # Optionally append the inline scratch region. Newer installers omit it
-    # and the loader allocates APP_SCRATCH_SIZE on first app launch.
+    # Optionally append the inline scratch region. Installers omit it and the
+    # loader allocates APP_SCRATCH_SIZE on first app launch. A core-only image
+    # must be smaller than that region so the loader does not mistake it for
+    # the legacy inline layout.
     cur = (len(resident) + 7) & ~7
     if cur > len(resident):
         resident.extend(b"\0" * (cur - len(resident)))
     if include_scratch:
         resident.extend(b"\0" * APP_SCRATCH_SIZE)
     total = len(resident)
+    if not include_scratch and total >= APP_SCRATCH_SIZE:
+        raise ValueError(
+            f"core-only resident {total:#x} bytes does not fit below the "
+            f"{APP_SCRATCH_SIZE:#x}-byte scratch region")
 
     header = bytearray(HEADER_SIZE)
     struct.pack_into("<II", header, HDR_MAGIC, HEADER_MAGIC, HEADER_VERSION)
@@ -522,16 +531,14 @@ def make_alloc_payload(template, total_size):
 def build_install_payload(package_dir, package, selected_ids, os_version=SUPPORTED_OS):
     module_type = profiles.module_type_for_os(os_version)
     resident_ids, _ = partition_apps(package, selected_ids)
+    resident = compose_resident(package_dir, package, resident_ids, include_scratch=False)
+    alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
     if module_type == 18:
-        resident = compose_resident(package_dir, package, resident_ids, include_scratch=False)
-        alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
         modules = []
         source = mkdev.build_embedded_source(
             "evosetup", resident, alloc,
             POST_INSTALL_OFF, INSTALL_HANDLE_OFF, INSTALL_MARK_OFF, ALLOC_RESULTS_OFF)
         return resident, modules, source
-    resident = compose_resident(package_dir, package, resident_ids)
-    alloc = make_alloc_payload(_read_verified(package_dir, package["alloc"]), len(resident))
     chunks = mkdev.chunk_resident(resident, CHUNK_SIZE)
     modules = [(name, mpypack.build_module_bytes(name, chunk, module_type=module_type)) for name, chunk in chunks]
     source = mkdev.build_chunked_source(

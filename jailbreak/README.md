@@ -14,7 +14,8 @@ and the installing machine does not need a compiler or `mpy-cross`.
 - `apps/*.bin`: compiled app binaries present in this package.
 - `assets/`: tile icons and the font spacing table.
 - `alloc_payload.bin`: stage-1 allocator template. The installer patches its
-  allocation size for each composed resident.
+  allocation size for each composed core-only resident; the loader allocates
+  the 124 KiB app scratch block lazily on first launch.
 
 Rebuild all manifest apps:
 

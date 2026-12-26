@@ -8,11 +8,11 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
 - Scale (matching the CE toolchain): up to **64 KiB** initialized image, a
   separate **60 KiB** BSS/heap region at image offset 0x10000, and about 4 KiB
   of stack budget. One running app gets a 0x1F000 (124 KiB) scratch region.
-- On 7.0 the resident carries the scratch region inline. On 7.1 the installer
-  ships only the core resident and the loader asks the firmware allocator for
-  the scratch block on the first app launch (CE/Artifice-style dynamic RAM
-  reuse). This keeps the 7.1 Python installer within its tight RAM budget while
-  preserving the same per-app image/BSS limits.
+- The installer ships only the core resident on every supported OS, and the
+  loader asks the firmware allocator for the scratch block on the first app
+  launch (CE/Artifice-style dynamic RAM reuse). Keeping the 124 KiB region out
+  of the resident leaves enough contiguous RAM for the Python installer on both
+  7.0 and 7.1 while preserving the same per-app image/BSS limits.
 - App images use the self-describing `EV2I` container (`evoker/tools/evimg.py`):
   image bytes, entry offset, BSS size, and a sorted table of 32-bit word fixup
   offsets. The loader copies the image to resident scratch, zeroes BSS, and adds
