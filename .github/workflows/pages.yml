@@ -2,10 +2,7 @@ name: Deploy site to GitHub Pages
 
 on:
   push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - ".github/workflows/pages.yml"
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Tag pushes use that tag; manual runs use the latest tag reachable from the selected ref.
+      - name: Stamp release version
+        run: |
+          version=$(git describe --tags --abbrev=0 --match 'v*')
+          echo "Site version: $version"
+          sed -i "s/__VERSION__/$version/g" web/index.html
+          if grep -rq __VERSION__ web; then echo "unreplaced __VERSION__" >&2; exit 1; fi
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
