@@ -374,10 +374,10 @@ int main(int argc, char **argv)
     hour = 0; now = 5;
     PRESS(TICK); CHECK(SEES("12:06 AM"));
     now = 59; selected[SETUP] = SET_TIME;
-    PRESS(K_F3, K_LEFT, K_PLUS, K_PLUS); CHECK(hour == 23 && now == 1 && SEES("11:01 PM"));
-    PRESS(K_F3, K_RIGHT, K_MINUS, K_MINUS, K_ENTER); CHECK(hour == 0 && now == 59);
+    PRESS(K_F3, K_LEFT, 11, 11); CHECK(hour == 23 && now == 1 && SEES("11:01 PM"));
+    PRESS(K_F3, K_RIGHT, 12, 12, 10, K_ENTER); CHECK(hour == 0 && now == 59);
     selected[SETUP] = THEME;
-    PRESS(K_F3, K_PLUS, K_MINUS); CHECK(hour == 0 && now == 59 && !options.theme);
+    PRESS(K_F3, K_ADD, K_SUB); CHECK(hour == 0 && now == 59 && !options.theme);
 
     /* Uninstall. */
     entry("EVOKERCF")->data[0] = 'x';

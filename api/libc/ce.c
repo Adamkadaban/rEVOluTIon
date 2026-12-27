@@ -66,7 +66,7 @@ uint8_t os_GetCSC(void)
     /* Programs wait for keys with an empty loop around this. */
     uint16_t key = evo_api()->poll_key();
     if (!key) evo_api()->delay_ms(1);
-    return (uint8_t)key;
+    return (uint8_t)__evo_ce_key(key);
 }
 
 uint16_t os_GetKey(void)
@@ -84,7 +84,7 @@ uint16_t os_GetKey(void)
         [sk_Prgm] = k_Prgm, [sk_Stat] = k_Stat, [sk_Math] = k_Math, [sk_Vars] = k_Vars,
     };
     if (__evo_show_screen) __evo_show_screen();
-    uint16_t key = evo_api()->wait_key();
+    unsigned key = __evo_ce_key(evo_api()->wait_key());
     return key < sizeof codes && codes[key] ? codes[key] : 0xFF;
 }
 

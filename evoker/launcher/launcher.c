@@ -35,7 +35,6 @@ enum {
 };
 enum { APPS, FILES, SETUP, TABS };
 enum { THEME, CLOCK, SET_TIME, ABOUT, UNINSTALL, SETTINGS };
-enum { K_PLUS = 10, K_MINUS = 11 };
 enum { APP_DATA, PYTHON, APPVAR };
 
 #define RGB(c) (u16)(((c) >> 8 & 0xF800) | ((c) >> 5 & 0x07E0) | ((c) >> 3 & 0x001F))
@@ -398,6 +397,16 @@ static void draw_key(int y, const char *key, const char *action)
     api->draw_text(PANE_X + 47, y, action, ui->text, 1);
 }
 
+/* The left and right arrow keys. "<>" would look like the toggle key. */
+static void draw_arrows(int y, const char *action)
+{
+    for (int i = 0; i < 4; i++) {
+        fill(PANE_X + i, y + 3 - i, 1, 2 * i + 1, ui->key);
+        fill(PANE_X + 15 - i, y + 3 - i, 1, 2 * i + 1, ui->key);
+    }
+    draw_key(y, "", action);
+}
+
 /* The key that confirms is never the one that asked. */
 static void draw_question(const char *title, const char *text, const char *key, const char *yes)
 {
@@ -481,17 +490,17 @@ static void draw_setting(int row)
             fill(296, y - 1, 8, 9, THEMES[i].select);
             fill(304, y - 1, 8, 9, THEMES[i].accent);
         }
-        draw_key(208, "< >", "Change");
+        draw_arrows(208, "Change");
     } else if (row == CLOCK) {
         draw_choice(BAR_H + 12, "12-HOUR", !options.clock24);
         draw_choice(BAR_H + 30, "24-HOUR", options.clock24);
-        draw_key(208, "< >", "Change");
+        draw_arrows(208, "Change");
     } else if (row == SET_TIME) {
         char clock[12];
         put_time(clock);
         api->draw_text(PANE_X, BAR_H + 12, clock, ui->text, 1);
         paragraph(BAR_H + 32, "Set it again after a restart: the calculator does not keep it.", ui->muted);
-        draw_key(194, "< >", "Hour");
+        draw_arrows(194, "Hour");
         draw_key(208, "- +", "Minute");
     } else if (row == ABOUT) {
         api->draw_text(PANE_X, BAR_H + 10, "EVOKER", ui->key, 2);
@@ -553,7 +562,7 @@ static int next_key(void)
             held_at = now + REPEAT_DELAY_MS;
             return (int)key;
         }
-        if (!((held >= K_DOWN && held <= K_UP) || held == K_PLUS || held == K_MINUS) ||
+        if (!((held >= K_DOWN && held <= K_UP) || held == K_ADD || held == K_SUB) ||
             !api->key_down((u16)held)) {
             held = 0;
         } else if ((s32)(now - held_at) >= 0) {
@@ -570,8 +579,9 @@ static int next_key(void)
 static void jump_to_letter(int key)
 {
     static const u8 KEYS[26] = {
-        47, 39, 31, 46, 38, 30, 22, 14, 45, 37, 29, 21, 13,
-        44, 36, 28, 20, 12, 43, 35, 27, 19, 11, 42, 34, 26,
+        K_MATH, K_FRAC, K_PRGM, K_POW, K_SIN, K_COS, K_TAN, K_DIV, K_SQUARE, K_COMMA,
+        K_LPAREN, K_RPAREN, K_MUL, K_LOG, K_D7, K_D8, K_D9, K_SUB, K_LN, K_D4, K_D5, K_D6,
+        K_ADD, K_STO, K_D1, K_D2,
     };
     int letter = 0, count = count_of(tab);
     while (letter < 26 && KEYS[letter] != key) letter++;
@@ -692,12 +702,12 @@ __attribute__((section(".text.entry"))) int app_main(AppAPI *table)
                 list_files();           /* the app may have written some */
             }
             break;
-        case K_PLUS:
-        case K_MINUS:
+        case K_ADD:
+        case K_SUB:
             if (tab == SETUP) {
-                if (*current == SET_TIME) move_time(0, key == K_PLUS ? 1 : -1);
+                if (*current == SET_TIME) move_time(0, key == K_ADD ? 1 : -1);
                 break;
-            }                           /* - is also the W key */
+            }                           /* these are also the W and R keys */
             /* fall through */
         default:
             jump_to_letter(key);

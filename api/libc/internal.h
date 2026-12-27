@@ -35,6 +35,15 @@ extern const unsigned char __evo_font[95][8], __evo_font_widths[95];
 
 void __evo_gfx_span(int x, int y, int width, unsigned char color);
 
+/* The Evo has a toggle key where the CE has +, so + - * / sit one place further, and ^
+ * is where the CE has x^-1. Programs for the CE get the codes of the CE's keys. */
+static inline unsigned __evo_ce_key(unsigned key)
+{
+    if (key == K_TOGGLE) return 46;     /* sk_Recip */
+    if (key == K_POW) return 14;        /* sk_Power */
+    return key >= K_ADD && key <= K_DIV ? key - 1 : key;
+}
+
 /* Set by gfx_Begin(). Everything that waits or reads keys calls it. */
 extern void (*__evo_show_screen)(void);
 

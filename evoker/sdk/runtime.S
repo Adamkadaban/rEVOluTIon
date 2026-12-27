@@ -62,14 +62,16 @@ event_entry:
     adr.w   r0, api_table
     bl      launcher_entry
     bl      backbuf_release
-    @ If 2nd+ON was requested, leave App mode active and return to the OS
-    @ pump so it processes the queued [5,0] event with the 2nd modifier set.
-    adr.w   r4, rt_power_request
-    ldr     r0, [r4]
-    cbnz    r0, ev_finish
     movs     r12, #33              @ FW_IDX_MODE_QA_ID
     bl      fw_get_slot
     bl      fw_call_mode_transition
+    @ After 2nd+ON, the OS turns off when it gets to the ON event in its queue, if the
+    @ 2nd modifier is set. The queue holds ten events, and ON is lost when it is full.
+    @ The home screen is there in that case.
+    adr.w   r4, rt_power_request
+    ldr     r0, [r4]
+    cbz     r0, ev_finish
+    bl      set_second
 ev_finish:
     movs    r0, #0
     pop     {r4, pc}
@@ -594,6 +596,9 @@ font_ce:
     .org 0xF00
 api_table:
     .space  0x98                  @ AppAPI v6 (152 bytes; v6 adds archive files)
+    .org 0xFBC
+rt_on_at:                         @ ticks when ON was pressed without 2nd
+    .space  4
     .org 0xFC0
 rt_os_fb:
     .space  4
@@ -633,48 +638,42 @@ rt_clock_shift:                   @ minutes from the clock of the chip to the ti
 @ main runtime fits below font_ce at 0xC00.
 @ ---------------------------------------------------------------------------
     .org 0x1000
+@ The next raw key, or K_CLEAR from 2nd+ON until EVOKER has returned to the OS.
 read_key:
     push    {r4, lr}
     adr.w   r4, rt_power_request
     ldr     r0, [r4]
     cbnz    r0, rk_power
-    adr.w   r4, rt_2nd_sticky
-    ldr     r0, [r4]
-    cbz     r0, rk_read_raw
-    @ 2nd is armed: observe the separate ON latch through the board table.
     bl      fw_board_onlatch
     cbz     r0, rk_read_raw
-    @ Mirror the armed 2nd modifier into OS input state so the queued [5,0]
-    @ ON event takes the stock shifted path after we unwind to the OS pump.
-    movs     r12, #30              @ FW_IDX_SECOND_MOD
-    bl      fw_get_slot
-    ldrb    r2, [r0]
-    orr     r2, r2, #1
-    strb    r2, [r0]
-    adr.w   r1, rt_power_request
-    movs    r0, #1
+    ldr     r0, [r4, #4]          @ rt_2nd_sticky
+    cbnz    r0, rk_off
+    bl      fw_board_onclear      @ ON alone does nothing here
+    bl      fw_board_ticks
+    adr.w   r1, rt_on_at
     str     r0, [r1]
-rk_power:
-    movs    r0, #15              @ K_CLEAR: unwind apps/launcher to OS
-    pop     {r4, pc}
 rk_read_raw:
     bl      fw_board_rawkey
     cbz     r0, rk_done
-    cmp     r0, #54
-    beq     rk_toggle_2nd
-    adr.w   r1, rt_2nd_sticky
-    movs    r2, #0
-    str     r2, [r1]
-    b       rk_done
-rk_toggle_2nd:
-    adr.w   r1, rt_2nd_sticky
-    ldr     r2, [r1]
-    eor     r2, r2, #1
-    str     r2, [r1]
-    @ Only ON after 2nd turns the calculator off. The latch still has an ON
-    @ press from before, because the OS does not handle it while an app runs.
-    bl      fw_board_onclear
+    subs    r1, r0, #54
+    clz     r1, r1
+    lsrs    r1, r1, #5
+    str     r1, [r4, #4]          @ 2nd is armed until another key is pressed
+    beq     rk_done
+    @ When both are pressed at once, ON can be seen first.
+    bl      fw_board_ticks
+    adr.w   r1, rt_on_at
+    ldr     r1, [r1]
+    subs    r1, r0, r1
     movs    r0, #54
+    cmp     r1, #250
+    bhs     rk_done
+rk_off:
+    bl      set_second
+    movs    r0, #1
+    str     r0, [r4]
+rk_power:
+    movs    r0, #15               @ K_CLEAR: unwind apps and the launcher
 rk_done:
     pop     {r4, pc}
 
