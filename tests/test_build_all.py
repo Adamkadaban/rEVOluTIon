@@ -86,7 +86,7 @@ class BuildAppTests(unittest.TestCase):
                 return build_all.build_app(app)
 
     def test_returns_package(self):
-        self.assertEqual(self.build(make_image())[84:], make_image())
+        self.assertEqual(self.build(make_image())[evopack.APP_HEADER_SIZE:], make_image())
 
     def test_rejects_malformed_and_missing_output(self):
         for output in (b"raw code", make_image()[:-1], None):

@@ -13,13 +13,14 @@
 #define W(off)   (*(volatile u32 *)(RESIDENT + (off)))
 #define API      ((AppAPI *)(RESIDENT + 0xF00))
 #define CATALOG(i) ((const u8 *)(RESIDENT + 0x2580 + 72 * (i)))
+#define HEADER   596                    /* package, launcher entry and icon */
 #define CLOBBERED 0xBADC0DE5u
 
 extern const u8 app_file[], app_file_end[];
 __asm__(".section .rodata\n.balign 4\n.global app_file, app_file_end\n"
         "app_file: .incbin \"app.evapp\"\napp_file_end:\n"
-        ".section .resident, \"awx\"\nresident: .space 0x7280\n"
-        ".incbin \"app_loader.bin\"\n.previous\n");
+        ".section .resident, \"awx\"\nresident: .space 0x1100\n"
+        ".incbin \"app_loader.bin\"\n.org resident + 0x7280\n.previous\n");
 
 typedef struct { u32 text, ram, stack, low, high, bad; int (*hook)(int); } Report;
 static Report report;
@@ -47,7 +48,7 @@ __asm__(".text\n.thumb_func\n.global guarded\nguarded:\n push {r3-r11, lr}\n mov
         " .irp n,4,5,6,7,8,9,10,11\n mov r\\n, #(0x50 + \\n)\n .endr\n orr r12, #1\n blx r12\n"
         " .irp n,4,5,6,7,8,9,10,11\n cmp r\\n, #(0x50 + \\n)\n bne 1f\n .endr\n pop {r3-r11, pc}\n"
         "1: ldr r0, =0xBADC0DE5\n pop {r3-r11, pc}\n .ltorg\n");
-static u32 loader(u32 entry, u32 a, u32 b, u32 c) { return guarded(RESIDENT + 0x7280 + 4 * entry, a, b, c); }
+static u32 loader(u32 entry, u32 a, u32 b, u32 c) { return guarded(RESIDENT + 0x1100 + 4 * entry, a, b, c); }
 
 /* Archive records, as the OS writes them: data, then this. */
 typedef struct { u32 magic, status, unused, class, length, inner, name_bytes; u16 name[8]; } Record;
@@ -178,7 +179,7 @@ static void only(const char *name, u32 size) { reset_archive(); add(name, copy, 
 static void fresh(void) { memcpy(copy, app_file, app_size); }
 static void rejects(const char *what, u32 off, u32 value)
 {
-    fresh(); put(84 + off, value); only("BAD", app_size);
+    fresh(); put(HEADER + off, value); only("BAD", app_size);
     check(run(0) == 0 && shown && !report.text && !allocs, what);
 }
 
@@ -213,7 +214,7 @@ int main(void)
     copy[12] = 'B'; add("OLD", copy, app_size); find((u16[]){0xE80E, 0xE80B, 0xE803}, 6)->status = 0;
     copy[12] = 'M'; add("X9", copy, app_size);
     copy[12] = 'A'; u8 *first = add("LASTONE", copy, app_size);
-    add("SHORT", copy, 84);
+    add("SHORT", copy, HEADER);
     loader(0, 0, 0, 0);
     check(API->app_count == 3 && CATALOG(0)[0] == 'A' && CATALOG(1)[0] == 'M' && CATALOG(2)[0] == 'Z', "sorted list");
 
@@ -268,23 +269,33 @@ int main(void)
     check(!listed("OLD1") && !listed("OLD2") && listed("STAYS") && listed("INRAM") && listed("LIST") && listed("APP"), "list of variables");
     report.hook = 0;
 
+    /* The launcher deletes files itself and then asks for the same cleaning up. */
+    reset_archive(); fresh(); add("APP", copy, app_size); add("OTHER", copy, app_size); add("OLD1", "x", 1); add("STAYS", "x", 1);
+    list_words[0] = 0; list_add("OLD1", 0x11, 1); list_add("OTHER", 0x11, 1); list_add("STAYS", 0x11, 1);
+    loader(0, 0, 0, 0); u32 unused = loader(8, 0, 0, 0);
+    check(API->app_count == 2 && unused == archive_low - ARCHIVE - 0x10000, "free space");
+    loader(4, (u32)"OLD1", 0, 0); loader(4, (u32)"OTHER", 0, 0);
+    check(loader(8, 0, 0, 0) == unused + app_size + 1 + 2 * (8 + 44), "free space counts deleted files");
+    check(run(~0u) == 0 && events == 14 && API->app_count == 1 && !report.text && !W(0xFF8), "refresh");
+    check(list_words[0] == 1 && listed("STAYS") && live("APP") && live("STAYS"), "refresh cleans the list");
+
     /* Too much stack is reported. */
     report.hook = smash; run(0);
     check(shown && !allocs, "stack overflow");
     report.hook = 0;
 
     /* A direct-screen app gives the back buffer away for the launch. */
-    fresh(); put(84 + 40, 1); only("DIRECT", app_size);
+    fresh(); put(HEADER + 40, 1); only("DIRECT", app_size);
     check(run(0) == 0x1234 && events == 124, "direct screen");
 
     /* Not enough memory. */
-    fresh(); put(84 + 20, 0xF000); only("BIG", app_size);
+    fresh(); put(HEADER + 20, 0xF000); only("BIG", app_size);
     check(run(0) == 0 && shown && !allocs, "needs more RAM");
 
     /* Damaged and foreign files. */
     fresh(); put(4, 2); only("V2", app_size);
     check(API->app_count == 1 && run(0) == 0 && shown && !report.text, "old format is refused");
-    u32 text = ((const u32 *)(app_file + 84))[2];
+    u32 text = ((const u32 *)(app_file + HEADER))[2];
     rejects("image magic", 0, 0); rejects("image version", 4, 0x00400002);
     rejects("text size", 8, text + 0x1000); rejects("huge text", 8, 0xFFFFFFFC); rejects("odd data", 12, 3);
     rejects("huge BSS", 16, 0x40000000); rejects("huge stack", 24, 0x7FFFFFFC);
@@ -328,9 +339,9 @@ int main(void)
     list_words[0] = 0; list_add("ONE", 0x11, 1); list_add("DOOMA", 0x11, 1); list_add("KEEP", 0x11, 1);
     fresh(); reset_archive(); add("ONE", copy, app_size); add("DOOMA", "EWD1....", 8); add("DOOMS3", "EVS1....", 8);
     add("DOOMB", "from doom import *", 18);
-    add("DOOMY", "x", 1); put(4, 1); add("TWO", copy, app_size); add("KEEP", "x", 1);
+    add("DOOMY", "x", 1); add("EVOKERCF", "EVKC....", 8); put(4, 1); add("TWO", copy, app_size); add("KEEP", "x", 1);
     loader(5, 0, 0, 0);
-    check(!live("ONE") && !live("TWO") && !live("DOOMA") && !live("DOOMS3") && live("KEEP") && live("DOOMY") && live("DOOMB"), "uninstall");
+    check(!live("ONE") && !live("TWO") && !live("DOOMA") && !live("DOOMS3") && !live("EVOKERCF") && live("KEEP") && live("DOOMY") && live("DOOMB"), "uninstall");
     check(list_words[0] == 1 && listed("KEEP"), "uninstall cleans the list");
 
     (void)stack_floor;

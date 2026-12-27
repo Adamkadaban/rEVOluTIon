@@ -28,7 +28,7 @@ typedef struct AppAPI {
     u16  (*wait_key)(void);                             /* 24: block until key, returns raw scancode */
     u16  (*poll_key)(void);                             /* 28: non-blocking key read, 0 if none */
     void (*delay)(u32 units);                           /* 32: coarse busy wait */
-    void (*get_time)(u32 *hour, u32 *minute);           /* 36: RTC hour/minute */
+    void (*get_time)(u32 *hour, u32 *minute);           /* 36: time of day, if it was set */
     void (*fill_round)(int x, int y, int w, int h, u16 color);             /* 40: clipped rounded rect */
     int  (*run_app)(int index);                         /* 44: run another app, return when it exits */
     u32  app_count;                                     /* 48: number of installed apps */
@@ -48,7 +48,7 @@ typedef struct AppAPI {
     u32  (*save_size)(int slot);                        /* 100: stored length, 0 empty */
     u32  api_version;                                   /* 104: version supplied by runtime */
     int  (*checkpoint)(void);                           /* 108: legacy no-op, returns 0 */
-    int  (*set_time)(u32 hour, u32 minute);             /* 112: set RTC hh/mm, 0 ok or <0 invalid */
+    int  (*set_time)(u32 hour, u32 minute);             /* 112: until the next restart; 0 ok or <0 invalid */
     void (*uninstall)(void);                            /* 116: remove tile, saved data, archive copies */
     int  (*ensure_persistent)(void);                    /* 120: legacy no-op, returns 1 */
     void (*present_rows)(u32 first, u32 rows);           /* 124 */

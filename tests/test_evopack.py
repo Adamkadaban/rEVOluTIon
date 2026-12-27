@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -15,6 +16,7 @@ sys.path.insert(0, str(REPO / "evoker" / "tools"))
 
 import evimg  # noqa: E402
 import evopack  # noqa: E402
+import icons  # noqa: E402
 import mpypack  # noqa: E402
 import pack_app  # noqa: E402
 
@@ -114,12 +116,14 @@ class ComposeTests(unittest.TestCase):
 
     def test_launcher_entry_text(self):
         spacing = (self.root / "assets/font_spacing.bin").read_bytes()
-        entry = evopack._catalog_entry({"title": "A" * 30, "icon": None,
+        entry = evopack._catalog_entry({"title": "A" * 30, "files": "save",
                                         "desc": "Very long description that should be shortened"}, spacing)
         self.assertEqual(len(entry), evopack.CATALOG_ENTRY_SIZE)
         self.assertLessEqual(len(entry[:16].rstrip(b"\0")), 15)
         self.assertTrue(entry[16:56].rstrip(b"\0").endswith(b"..."))
-        self.assertEqual(entry[56:65], b"\1" + bytes.fromhex("00ff81818181ff00"))
+        self.assertEqual(entry[56:65], b"\1SAVE\0\0\0\0")
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            evopack._catalog_entry({"title": "A", "files": "MY-SAVES"}, spacing)
         spacing = bytes([1] * 95)
         self.assertEqual(evopack._fit("ABCDEFGHIJKLMNOPQRST", 10, 10, spacing), "ABCDEFG...")
         self.assertEqual(evopack._fit("SHORT", 100, 10, spacing), "SHORT")
@@ -197,6 +201,56 @@ class ComposeTests(unittest.TestCase):
             evopack.build_install_payload(self.root, self.package, os_version="9.9.9.9")
 
 
+def png(width, height, color, rows, depth=8, palette=b"", alpha=b""):
+    """A PNG file. `rows` are filter type and bytes."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, 0))
+    if palette:
+        out += chunk(b"PLTE", palette)
+    if alpha:
+        out += chunk(b"tRNS", alpha)
+    return out + chunk(b"IDAT", zlib.compress(b"".join(bytes([mode]) + row for mode, row in rows))) + chunk(b"IEND", b"")
+
+
+class IconTests(unittest.TestCase):
+    def test_filters_and_formats(self):
+        want = [(10, 20, 30, 255), (12, 24, 36, 255)] * 2
+        first, second = bytes((10, 20, 30, 12, 24, 36)), bytes((10, 20, 30, 12, 24, 36))
+        for rows in ([(1, bytes((10, 20, 30, 2, 4, 6))), (2, bytes(6))],
+                     [(0, first), (3, bytes((5, 10, 15, 1, 2, 3)))],
+                     [(4, bytes((10, 20, 30, 2, 4, 6))), (4, bytes(6))],
+                     [(0, first), (0, second)]):
+            with self.subTest(filters=[mode for mode, _ in rows]):
+                self.assertEqual(icons.read_png(png(2, 2, 2, rows)), (2, 2, want))
+        self.assertEqual(icons.read_png(png(3, 1, 3, [(0, b"\x18")], 2, bytes(range(9)), b"\xff\0"))[2],
+                         [(0, 1, 2, 255), (3, 4, 5, 0), (6, 7, 8, 255)])
+        self.assertEqual(icons.read_png(png(2, 1, 2, [(0, first)], alpha=struct.pack(">3H", 12, 24, 36)))[2],
+                         [(10, 20, 30, 255), (12, 24, 36, 0)])
+        for bad in (b"GIF89a", png(2, 2, 2, [(0, first)]), png(1, 1, 2, [(0, bytes(6))], 16)):
+            with self.subTest(bad=bad[:8]), self.assertRaises(ValueError):
+                icons.read_png(bad)
+
+    def test_packed_icon(self):
+        pixel = {0: bytes((255, 0, 0, 255)), 1: bytes((0, 255, 0, 0)), 2: bytes((255, 0, 255, 255))}
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "icon.png"
+            path.write_bytes(png(16, 16, 6, [(0, b"".join(pixel[min(x, 2)] for x in range(16)))] * 16))
+            words = struct.unpack("<256H", icons.load(path))
+            self.assertEqual(words[:3], (0xF800, icons.TRANSPARENT, icons.TRANSPARENT ^ 1))
+            path.write_bytes(png(8, 8, 2, [(0, bytes(24))] * 8))
+            with self.assertRaisesRegex(ValueError, "16x16"):
+                icons.load(path)
+        words = struct.unpack("<256H", icons.load("80" + "00" * 7))
+        self.assertEqual([i for i, w in enumerate(words) if w != icons.TRANSPARENT], [0, 1, 16, 17])
+        self.assertEqual(len(icons.load()), icons.BYTES)
+
+    def test_bundled_icons(self):
+        for app in (*json.loads((REPO / "apps/apps.json").read_text()), {"name": "doom"}):
+            with self.subTest(app=app["name"]):
+                icons.load(REPO / "apps" / app["name"] / "icon.png")
+
+
 class AppPackageTests(unittest.TestCase):
     def test_roundtrip_and_validation(self):
         image = make_image(relocs=(0,))
@@ -209,7 +263,7 @@ class AppPackageTests(unittest.TestCase):
                 evopack.validate_app_package(bad)
         with self.assertRaisesRegex(ValueError, "build it again"):
             evopack.validate_app_package(blob[:4] + struct.pack("<I", 2) + blob[8:])
-        for icon in ("00", "zz" * 8, 5):
+        for icon in ("00", "zz" * 8, "missing.png"):
             with self.subTest(icon=icon), self.assertRaises(ValueError):
                 evopack.build_app_package(image, "MY APP", "", icon)
         with self.assertRaisesRegex(ValueError, "not an EVOKER app"):

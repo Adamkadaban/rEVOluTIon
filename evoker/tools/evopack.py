@@ -7,8 +7,8 @@ On 7.0 it is staged in 16,000-byte chunks (type-15 modules); on 7.1 it is
 embedded in the EVOSETUP source (type-18 builds). The installing computer needs
 neither an ARM toolchain nor mpy-cross.
 
-Apps are not part of it. Each one is an archive file: an 84-byte prefix with its
-launcher entry, followed by its image (evimg.py).
+Apps are not part of it. Each one is an archive file: a prefix with its
+launcher entry, a 16x16 icon (icons.py) and its image (evimg.py).
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import evimg
+import icons
 import mkdev
 import mpypack
 import profiles
@@ -36,28 +37,29 @@ CATALOG_CAPACITY = 32              # most apps the launcher lists
 CHUNK_SIZE = 16000
 SETUP_MARK = "# EVOKER 2"          # first line of EVOSETUP; older versions have no mark
 APP_MAGIC = b"EVAP"
-APP_VERSION = 3                    # 1 and 2 were copied to RAM; EVOKER asks to rebuild them
+APP_VERSION = 4                    # EVOKER asks to rebuild apps with another version
 
-LAUNCHER_OFF = 0x1100
-LAUNCHER_MAX = 0x1140              # ends where resolver.S starts
+APP_LOADER_OFF = 0x1100            # app_loader.c
+APP_LOADER_MAX = 0x1140            # ends where resolver.S starts
 RESOLVER_OFF = 0x2240              # resolver.S
 HEADER_OFF = 0x2500
 HEADER_SIZE = 0x80
 CATALOG_OFF = 0x2580
 CATALOG_ENTRY_SIZE = 72
-APP_HEADER_SIZE = 12 + CATALOG_ENTRY_SIZE
+TITLE_WIDTH = 166                  # pixels for a title in the launcher's list
+APP_HEADER_SIZE = 12 + CATALOG_ENTRY_SIZE + icons.BYTES
 CATALOG_SIZE = CATALOG_CAPACITY * CATALOG_ENTRY_SIZE
 PERSIST_OFF = CATALOG_OFF + CATALOG_SIZE
 PERSIST_SIZE = 0x4400
-APP_LOADER_OFF = PERSIST_OFF + PERSIST_SIZE   # app_loader.c
-APP_LOADER_MAX = 0xB80
-APPS_START = APP_LOADER_OFF + APP_LOADER_MAX  # end of the core
+LAUNCHER_OFF = PERSIST_OFF + PERSIST_SIZE     # launcher.c
+LAUNCHER_MAX = 0x2200
+APPS_START = LAUNCHER_OFF + LAUNCHER_MAX      # end of the core
 PERSIST_API_CHECKPOINT_OFF = PERSIST_OFF + 0x560   # legacy no-op api_checkpoint
 APP_PTRS_OFF = PERSIST_OFF + 0x3F00                # relocated app entry pointers
 KEY_DOWN_OFF = PERSIST_OFF + 0x3F40                # key_down.S (held-key check)
 SAVE_PS_OFF = PERSIST_OFF + 0x3F80                 # save_ps.S (Protected Storage save slots)
-if LAUNCHER_OFF + LAUNCHER_MAX != RESOLVER_OFF:
-    raise RuntimeError("layout error: launcher/resolver mismatch")
+if APP_LOADER_OFF + APP_LOADER_MAX != RESOLVER_OFF:
+    raise RuntimeError("layout error: app loader/resolver mismatch")
 if HEADER_OFF + HEADER_SIZE != CATALOG_OFF:
     raise RuntimeError("layout error: header/catalog mismatch")
 if CATALOG_OFF + CATALOG_SIZE != PERSIST_OFF:
@@ -231,20 +233,15 @@ def _fit(text, limit, max_chars, spacing):
 def _catalog_entry(app, spacing):
     title = _label(str(app.get("title", "")))
     desc = _label(str(app.get("desc", "")))
-    scale = 2 if _width(title, spacing) * 2 <= 134 else 1
-    title = _fit(title, 134 // scale, 15, spacing)
-    desc = _fit(desc, 141, 39, spacing)
-    icon_value = app.get("icon")
-    if not isinstance(icon_value, str):
-        icon_value = "00ff81818181ff00"
-    try:
-        icon = bytes.fromhex(icon_value)[:8]
-    except ValueError:
-        icon = bytes.fromhex("00ff81818181ff00")
-    icon = (icon + b"\0" * 8)[:8]
+    scale = 2 if _width(title, spacing) * 2 <= TITLE_WIDTH else 1
+    title = _fit(title, TITLE_WIDTH // scale, 15, spacing)
+    desc = _fit(desc, 10 ** 6, 39, spacing)
+    files = str(app.get("files") or "").upper()
+    if files and not is_file_name(files):
+        raise ValueError("the files prefix has 1 to 8 letters or digits and starts with a letter")
     name_b = title.encode("ascii") + b"\0" * 16
     desc_b = desc.encode("ascii") + b"\0" * 40
-    entry = name_b[:16] + desc_b[:40] + bytes([scale]) + icon + b"\0" * 7
+    entry = name_b[:16] + desc_b[:40] + bytes([scale]) + files.encode().ljust(8, b"\0") + b"\0" * 7
     if len(entry) != CATALOG_ENTRY_SIZE:
         raise RuntimeError("catalog entry size mismatch")
     return entry
@@ -321,19 +318,21 @@ def _encode_movt(rd, imm16):
     return (hw1 & ~0x80) | 0x80, hw2
 
 
-def build_app_package(image, title, desc, icon=None, spacing=None):
-    """Pack an app image and its launcher entry into one installable file."""
+def build_app_package(image, title, desc, icon=None, spacing=None, files=None):
+    """Pack an app image and its launcher entry into one installable file.
+
+    `icon` is a PNG file or 16 hex digits. `files` starts the names of the app's
+    data files, which EVOKER deletes together with the app.
+    """
     try:
         evimg.validate(bytes(image))
     except ValueError as exc:
         raise ValueError(f"not an EVOKER app: {exc}") from exc
-    if icon is not None and (not isinstance(icon, str) or len(icon) != 16 or
-                             any(c not in "0123456789abcdefABCDEF" for c in icon)):
-        raise ValueError("icon must be 16 hex digits")
+    pixels = icons.load(icon)
     if spacing is None:
         spacing = (TOOLS.parents[1] / "api/font_ce_spacing.bin").read_bytes()
-    entry = _catalog_entry({"title": title, "desc": desc, "icon": icon}, spacing)
-    return APP_MAGIC + struct.pack("<II", APP_VERSION, len(image)) + entry + bytes(image)
+    entry = _catalog_entry({"title": title, "desc": desc, "files": files}, spacing)
+    return APP_MAGIC + struct.pack("<II", APP_VERSION, len(image)) + entry + pixels + bytes(image)
 
 
 def validate_app_package(data):

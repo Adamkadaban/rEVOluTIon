@@ -7,8 +7,8 @@ Use GNU Make, Python 3.8+ and `arm-none-eabi-gcc`. Each build produces
 connected calculator. `make clean` removes the outputs.
 
 Copy either project and adjust its include path. Set NAME (file stem),
-TITLE (defaults to NAME), DESCRIPTION, and optionally ICON (16 hex digits
-for an 8×8 bitmap). Sources are discovered recursively in `src/`, or
+TITLE (defaults to NAME), DESCRIPTION, and optionally ICON (a 16x16
+PNG file). Sources are discovered recursively in `src/`, or
 set `APP_SOURCES = src/main.c src/widget.cpp`. Use CFLAGS and EXTRA_CFLAGS
 for C and C++, CXXFLAGS for C++ only. Ordinary `main()` is supported in C++, while direct
 `EVO_ENTRY`/`app_main` symbols should use C linkage. USE_LIBC defaults

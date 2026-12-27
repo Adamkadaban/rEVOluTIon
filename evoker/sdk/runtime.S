@@ -11,7 +11,7 @@
 .equ SAVE_PS_OFF, PERSIST_OFF + 0x3F80
 .equ SAVE_PS_WRITE_OFF, SAVE_PS_OFF + 0x08
 .equ SAVE_PS_READ_OFF, SAVE_PS_OFF + 0x10
-.equ APP_LOADER_OFF, 0x7280        @ branch table at the start of app_loader.c
+.equ APP_LOADER_OFF, 0x1100        @ branch table at the start of app_loader.c
 
 .equ HDR_MAGIC, 0
 .equ HDR_VERSION, 4
@@ -317,6 +317,7 @@ gt_h_ok:
     bls     gt_m_ok
     movs    r3, #0
 gt_m_ok:
+    bl      clock_shifted
     cbz     r4, gt_no_h
     str     r2, [r4]
 gt_no_h:
@@ -623,6 +624,8 @@ rt_files_gone:                    @ 0xFF0 (hardcoded in app_loader.c): deleted f
 rt_room_wanted:                   @ 0xFF4 (hardcoded in app_loader.c): a file did not fit
     .space  4
 rt_app_active:                    @ 0xFF8 (hardcoded in app_loader.c): an app is running
+    .space  4
+rt_clock_shift:                   @ minutes from the clock of the chip to the time of day
     .space  4
 
 @ ---------------------------------------------------------------------------

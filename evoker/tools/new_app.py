@@ -2,19 +2,21 @@
 """Scaffold a new EVOKER app.
 
 Usage:
-    python3 evoker/tools/new_app.py <name> <TITLE> <description> [icon_hex]
+    python3 evoker/tools/new_app.py <name> <TITLE> <description> [icon.png]
 
   name         lowercase file/C name, e.g. "mytool" -> apps/mytool/mytool.c
   TITLE        launcher title (1..12 printable ASCII chars)
   description  launcher description (<=32 printable ASCII chars)
-  icon_hex     optional 8x8 1bpp icon as 16 hex digits (row-major, MSB first)
+  icon.png     optional 16x16 icon; you can add apps/<name>/icon.png later
 
 The script appends the app to apps/apps.json and creates apps/<name>/<name>.c from
 api/template/app_template.c. Run evoker/tools/build_all.py --apps <name> to rebuild
 the installer package.
 """
-import json, re, sys
+import json, re, shutil, sys
 from pathlib import Path
+
+import icons
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,7 +25,7 @@ def main():
         print(__doc__)
         return 1
     name, title, desc = sys.argv[1], sys.argv[2], sys.argv[3]
-    icon = sys.argv[4] if len(sys.argv) > 4 else "00ff81818181ff00"
+    icon = Path(sys.argv[4]) if len(sys.argv) > 4 else None
     if not re.fullmatch(r'[a-z][a-z0-9]{0,7}', name):
         print('name must be lowercase letters and digits, starting with a letter (max 8)')
         return 1
@@ -39,8 +41,10 @@ def main():
     if any(not ' ' <= c <= '~' for c in title + desc):
         print('use printable ASCII characters for the display font')
         return 1
-    if not re.fullmatch(r'[0-9a-fA-F]{16}', icon):
-        print('icon must be 16 hex digits (8 bytes)')
+    try:
+        icons.load(icon)
+    except ValueError as exc:
+        print(exc)
         return 1
     manifest_path = ROOT / 'apps/apps.json'
     manifest = json.loads(manifest_path.read_text())
@@ -60,7 +64,9 @@ def main():
                       lambda m: json.dumps(labels[m[0]]).replace('?', r'\?'), template)
     src_path.parent.mkdir(parents=True, exist_ok=True)
     src_path.write_text(template)
-    manifest.append({'name': name, 'title': title, 'desc': desc, 'icon': icon.lower()})
+    if icon:
+        shutil.copyfile(icon, src_path.with_name('icon.png'))
+    manifest.append({'name': name, 'title': title, 'desc': desc})
     manifest_path.write_text('[\n' + ',\n'.join('  ' + json.dumps(a) for a in manifest) + '\n]\n')
     print(f'created {src_path}')
     print(f'added {name!r} to apps/apps.json')

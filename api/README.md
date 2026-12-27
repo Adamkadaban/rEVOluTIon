@@ -105,7 +105,8 @@ connected, `make install` builds and installs in one step.
 
 The other settings are optional:
 
-- `ICON`: 8x8 launcher icon as 16 hex digits
+- `ICON`: launcher icon, a 16x16 PNG file. 16 hex digits for an 8x8 icon in one
+  color work as well.
 - `USE_LIBC`: `auto` (default) uses the C runtime when the app defines `main`,
   `0` builds a direct `app_main(AppAPI *)` app, `1` forces the C runtime
 - `APP_SOURCES`: source files, instead of all of `src/`
@@ -118,6 +119,9 @@ The other settings are optional:
   leaves 150 KB more RAM, and `api->present()` does nothing. It is the default for
   programs that use GraphX, which has its own buffer; `0` turns it off.
 - `FILES`: data files for `make install`, as `NAME=path` (see below)
+- `FILE_PREFIX`: start of the names of the app's data files, such as `DOOM` for
+  `DOOMA` and `DOOMS1`. EVOKER shows their size with the app and deletes them
+  together with it. Python programs and AppVars are never included.
 - `FILE_NAME`: name of the app file on the calculator, up to 8 letters or digits.
   By default it comes from `NAME`.
 
@@ -211,7 +215,7 @@ or pass an app image and let the installer wrap it with metadata:
 
     python3 ../installer/install.py --app myapp.bin --title "MY APP" --desc "Short description"
 
-`--title` defaults to the file name, `--icon` takes 16 hex digits, and `--name`
+`--title` defaults to the file name, `--icon` takes a 16x16 PNG file, and `--name`
 sets the file name on the calculator. Installing an app again replaces it. You can
 also pack a standalone `.evapp` file with `evoker/tools/pack_app.py`.
 
