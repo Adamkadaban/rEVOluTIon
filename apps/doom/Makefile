@@ -1,6 +1,6 @@
 NAME = doom
 TITLE = DOOM
-DESCRIPTION = The real thing
+DESCRIPTION = Classic 1993 shooter
 ICON = 81c3ff99ff7e5a24
 USE_LIBC = 1
 DIRECT_SCREEN = 1
