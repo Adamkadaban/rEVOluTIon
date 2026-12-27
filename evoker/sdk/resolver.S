@@ -146,7 +146,7 @@ fw_get_slot:
     FW_CALL fw_call_ps_remove,      FW_OFF_PS_REMOVE
 
 @ Board slots (unchanged across the 7.0/7.1 board ABI): getfb=22,
-@ ticks=24, wait=23, rawkey=19, onlatch=15.
+@ ticks=24, wait=23, rawkey=19, onlatch=15, onclear=16.
 .macro FW_BOARD_CALL name, slotoffset
 \name:
     adr.w   r12, fw_slots
@@ -161,6 +161,7 @@ fw_get_slot:
     FW_BOARD_CALL fw_board_wait,    (23 * 4)
     FW_BOARD_CALL fw_board_rawkey,  (19 * 4)
     FW_BOARD_CALL fw_board_onlatch, (15 * 4)
+    FW_BOARD_CALL fw_board_onclear, (16 * 4)
 
     .org    0x23F0
 fw_slots:
