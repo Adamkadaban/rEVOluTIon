@@ -8,7 +8,9 @@
     <meta name="description" content="Install rEVOluTIon, a TI-84 Evo jailbreak and app launcher for assembly programs and games. Check supported OS versions, download it, and follow the setup guide.">
     <link rel="canonical" href="https://revolution.hackback.zip/">
     <link rel="icon" href="images/favicon.png">
-    <link href="https://fonts.googleapis.com/css?family=Heebo:400,700|Oxygen:700" rel="stylesheet">
+    <link rel="preload" href="images/logo.webp" as="image" fetchpriority="high">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css?family=Heebo:400,700|Oxygen:700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <style>
         html, body { overflow-x: hidden; }
@@ -32,7 +34,7 @@
             <div class="container-sm">
                 <div class="hero-inner">
                     <div class="hero-copy">
-                        <h1 class="hero-title mt-0"><span class="screen-reader-text">rEVOluTIon: TI-84 Evo jailbreak</span><video id="heroLogo" class="hero-logo" width="1120" height="224" poster="images/logo.png" muted loop playsinline preload="none" aria-hidden="true"><source src="images/rEVOluTIon.mp4" type="video/mp4"></video></h1>
+                        <h1 class="hero-title mt-0"><span class="screen-reader-text">rEVOluTIon: TI-84 Evo jailbreak</span><video id="heroLogo" class="hero-logo" width="1120" height="224" poster="images/logo.webp" muted loop playsinline preload="none" aria-hidden="true"><source src="images/rEVOluTIon.mp4" type="video/mp4"></video></h1>
                         <!-- Inline so a cached main.js can't leave the logo frozen; reduced motion keeps the static poster. -->
                         <script>
                             if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -57,10 +59,22 @@
 
                         <div class="feature-extended" id="compatibility" style="padding-top: 20px">
                             <div class="feature-extended-image">
-                                <div id="fadeCalcs" class="mockup-container">
-                                    <img class="device-mockup bottom" src="images/evo-calcs.png" alt="Two TI-84 Evo calculators">
-                                    <img id="fadeCalcsTop" class="device-mockup top" src="images/evo-calcs-jb.png" alt="" aria-hidden="true" />
+                                <!-- The photo has a hole for the front screen. -->
+                                <div id="demoCalcs" class="mockup-container" role="img" aria-label="Two TI-84 Evo calculators. One shows the home screen. On the other, EVOKER opens from the home screen and runs Blocks, Doom and Snake.">
+                                    <video id="demoVideo" class="demo-front" width="640" height="480" poster="images/evoker.png" muted loop playsinline preload="none"><source src="images/evoker.mp4" type="video/mp4"></video>
+                                    <img class="device-mockup" src="images/evo-calcs.webp" width="486" height="648" alt="">
                                 </div>
+                                <script>
+                                    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                                        document.getElementById('demoVideo').poster = 'images/home.png';
+                                        // Download it when it comes into view, and pause it when it leaves.
+                                        new IntersectionObserver(function (entries) {
+                                            const entry = entries[entries.length - 1];
+                                            if (entry.isIntersecting) entry.target.play().catch(function () {});
+                                            else entry.target.pause();
+                                        }).observe(document.getElementById('demoVideo'));
+                                    }
+                                </script>
                             </div>
                             <div class="feature-extended-body">
                                 <h3 class="mt-0 mb-16">Compatibility</h3>
@@ -71,7 +85,7 @@
                                     <ul>
                                         <li><b>7.0.0.3996</b> (confirmed on hardware)</li>
                                         <li><b>7.1.0.4421</b> (confirmed on hardware)</li>
-                                        <li><b>7.1.0.4404</b> (confirmed on emulator)</li>
+                                        <li><b>7.1.0.4404</b> (confirmed on <a class="plain-link" href="https://github.com/Adamkadaban/evo-emulator/" target="_blank">emulator</a>)</li>
                                     </ul>
                                 </div>
                             </div>
@@ -188,7 +202,7 @@
                                 <u>Legal notes:</u><br>
                                 This website is not affiliated with TI and everything was done independently.<br>
                                 Use <b>rEVOluTIon</b> at your own risk.<br>
-                                <em>Calculator renders from the TI-84 Evo media gallery, &copy; Texas Instruments. Game screens borrowed from <a href="https://github.com/YvanTT/arTIfiCE" target="_blank">arTIfiCE</a>.</em>
+                                <em>Calculator renders from the TI-84 Evo media gallery, &copy; Texas Instruments.</em>
                             </small>
                         </div>
                     </div>
