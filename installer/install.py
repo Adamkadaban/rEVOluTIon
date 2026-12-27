@@ -818,6 +818,21 @@ def store_files(files: dict[str, bytes], ui: Progress, old: tuple = ()) -> None:
         raise InstallError(f"USB communication failed: {_usb_reason(exc)}") from exc
 
 
+def unpack_appvar(data: bytes) -> bytes:
+    """Contents of a CE AppVar file (.8xv), or other data as it is."""
+    if not data.startswith(b"**TI83F*"):
+        return data
+    # A 55-byte header, then one entry: its header size, data size, type and name.
+    entry = 55
+    if len(data) < entry + 21 or data[entry + 4] != 0x15:
+        raise InstallError("only .8xv files with one AppVar can be installed")
+    start = entry + 2 + int.from_bytes(data[entry:entry + 2], "little") + 2
+    size = int.from_bytes(data[start:start + 2], "little")
+    if start + 2 + size > len(data):
+        raise InstallError("the .8xv file is damaged")
+    return data[start + 2:start + 2 + size]
+
+
 def install_data_files(specs: list[str], ui: Progress) -> None:
     _need_new_evoker()
     files = {}
@@ -826,7 +841,7 @@ def install_data_files(specs: list[str], ui: Progress) -> None:
         if not separator or not name or not path:
             raise InstallError("--file needs NAME=PATH")
         try:
-            files[name.lower()] = Path(path).read_bytes()
+            files[name.lower()] = unpack_appvar(Path(path).read_bytes())
         except OSError as exc:
             raise InstallError(f"could not read data file: {exc}") from exc
     store_files(files, ui)
@@ -937,7 +952,7 @@ def main(argv=None) -> int:
     parser.add_argument("--icon", help="8x8 icon as 16 hex digits for an app image")
     parser.add_argument("--name", help="app name on the calculator (default: from the file name)")
     parser.add_argument("--file", metavar="NAME=PATH", action="append", default=[],
-                        help="store a data file for a large app; can be repeated")
+                        help="store a data file for an app; .8xv AppVars work too; can be repeated")
     parser.add_argument("--doom", metavar="WAD", nargs="?", const="", default=None,
                         help="install only Doom; downloads the shareware DOOM1.WAD unless you give one")
     parser.add_argument("--remove-doom", action="store_true",

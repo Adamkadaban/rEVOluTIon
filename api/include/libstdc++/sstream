@@ -1,0 +1,1 @@
+#error "<sstream> is not available on the calculator; use snprintf or std::to_string"

@@ -89,6 +89,7 @@ typedef struct {
 #define FILE_CLASS       0x11u
 #define FILE_PREFIX      8u
 #define FILE_NAME_MAX    8
+#define FILE_SIZE_MAX    0xFFFFFu
 #ifndef ARCHIVE_BASE
 #define ARCHIVE_BASE     0x00D00000u
 #define ARCHIVE_END      0x01000000u
@@ -110,6 +111,8 @@ __asm__(
     "    b.w api_file_write\n"
     "    b.w api_file_delete\n"
     "    b.w app_remove_all\n"
+    "    b.w api_file_next\n"
+    "    b.w api_file_space\n"
     ".thumb_func\n"
     "resident_base:\n"
     "    adr.w r0, loader_table\n"
@@ -478,20 +481,51 @@ __attribute__((used)) int app_run(u32 index, void (*release)(void), void (*resto
     return result;
 }
 
+/* The largest file that fits without collecting garbage. */
+__attribute__((used)) u32 api_file_space(void)
+{
+    u32 space = free_space(), kept = ARCHIVE_SPARE + sizeof(Record) + FILE_PREFIX;
+    if (space <= kept) return 0;
+    space = (space - kept) & ~3u;
+    return space < FILE_SIZE_MAX ? space : FILE_SIZE_MAX;
+}
+
 /* Never collects garbage: that would move the running app and its files. */
 __attribute__((used)) int api_file_write(const char *name, const void *data, u32 size)
 {
     u16 key[FILE_NAME_MAX + 2];
     u32 bytes = encode_name(name, key);
-    if (!bytes || !size || size >= 0x100000u) return -1;
+    if (!bytes || !size || size > FILE_SIZE_MAX) return -1;
     int exists = find(key, bytes, 0) != 0;
-    u32 need = ((size + FILE_PREFIX + 3) & ~3u) + sizeof(Record);
-    if (free_space() < need + ARCHIVE_SPARE) {
+    if (size > api_file_space()) {
         *(volatile u32 *)(resident_base() + ROOM_WANTED_OFF) = size;
         return -2;
     }
     if (exists) retire(key, bytes, 0);
     store(key, bytes, data, size);
+    return 0;
+}
+
+/* Skips files whose names have characters that encode_name does not write. */
+__attribute__((used)) const void *api_file_next(u32 *cursor, char *name, u32 *size)
+{
+    u32 end = *cursor ? *cursor : ARCHIVE_END;
+    for (const Record *r; (r = next_record(&end)) != 0;) {
+        u32 n = 0, count = r->name_bytes / 2;
+        *cursor = end;
+        if (r->status != ARCHIVE_ACTIVE || r->class != FILE_CLASS || r->length <= r->inner ||
+            !count || count > FILE_NAME_MAX) continue;
+        for (; n < count; n++) {
+            u32 c = r->name[n];
+            if (c - 0xE800u < 26u) name[n] = (char)(c - 0xE800u + 'A');
+            else if (n && c - 0xE401u < 10u) name[n] = (char)(c - 0xE401u + '0');
+            else break;
+        }
+        if (n < count) continue;
+        name[n] = 0;
+        if (size) *size = r->length - r->inner;
+        return (const u8 *)end + r->inner;
+    }
     return 0;
 }
 

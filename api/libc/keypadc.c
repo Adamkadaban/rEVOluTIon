@@ -2,6 +2,7 @@
 #include <keypadc.h>
 #include "../evo_keys.h"
 #include <evo_runtime.h>
+#include "internal.h"
 
 volatile uint8_t kb_Config;
 static volatile uint8_t rows[8];
@@ -11,6 +12,7 @@ static EvoKeys keys;
 /* Evo matrix group g bit b is raw scancode 1 + 8*(7-g) + b (see key_down.S). */
 void kb_Scan(void)
 {
+    if (__evo_show_screen) __evo_show_screen();
     evo_keys_scan(evo_api(), &keys);
     for (unsigned g = 1; g < 8; g++)
         rows[g] = (uint8_t)(keys.now[(7 - g) >> 2] >> (8 * ((7 - g) & 3)));

@@ -34,6 +34,15 @@ extern volatile uint8_t kb_Config;
 volatile uint8_t *kb_evo_data(void);
 #define kb_Data (kb_evo_data())
 #define kb_DataArray (kb_evo_data())
+#define kb_dataArray kb_DataArray
+#define kb_group_0 0
+#define kb_group_1 1
+#define kb_group_2 2
+#define kb_group_3 3
+#define kb_group_4 4
+#define kb_group_5 5
+#define kb_group_6 6
+#define kb_group_7 7
 #define kb_IsDown(lkey) (kb_Data[(lkey) >> 8] & (uint8_t)(lkey))
 
 /* Group 1 */

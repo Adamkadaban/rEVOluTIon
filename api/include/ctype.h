@@ -20,6 +20,7 @@ int isupper(int c);
 int isxdigit(int c);
 int tolower(int c);
 int toupper(int c);
+#define isascii(c) ((unsigned)(c) < 128u)
 
 #ifdef __cplusplus
 }

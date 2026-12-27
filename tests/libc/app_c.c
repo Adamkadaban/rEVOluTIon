@@ -3,6 +3,7 @@
 #include <compression.h>
 #include <math.h>
 #include <errno.h>
+#include <setjmp.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -39,6 +40,16 @@ __attribute__((noinline)) void leave_deep(int depth, int status)
     pad[1] = pad[0];
 }
 
+static jmp_buf jump;
+__attribute__((noinline)) static void jump_out(int depth)
+{
+    volatile char pad[40];
+    pad[0] = (char)depth;
+    if (!depth) longjmp(jump, 5);
+    jump_out(depth - 1);
+    pad[1] = pad[0];
+}
+
 struct big { uint32_t w[40]; };
 static struct big big_a, big_b;
 
@@ -55,6 +66,20 @@ int check_c(void)
     NEED(!strcmp(names_ptr[2], "two"));
     NEED((unsigned char *)evo_heap_low() == __bss_end);
     NEED((unsigned char *)evo_heap_high() == (unsigned char *)evo_base() + 0x1F000);
+
+    {
+        volatile int visits = 0;
+        int value = setjmp(jump);
+        visits = visits + 1;
+        if (!value) jump_out(6);
+        NEED(value == 5 && visits == 2);
+        if (visits == 2 && !setjmp(jump)) longjmp(jump, 0);
+    }
+
+    {
+        volatile long double zero = 0, four = 4;
+        NEED(coshl(zero) == 1 && powl(four, 0.5L) == 2 && fmal(four, four, 1) == 17 && sizeof zero == 8);
+    }
 
     big_a.w[39] = 77;
     big_b = big_a;

@@ -40,6 +40,8 @@ static struct handler_list quick_handlers = {
     quick_initial, quick_initial, 0, INITIAL_HANDLERS
 };
 static unsigned fini_done;
+void (*__evo_store_files)(void);
+void (*__evo_show_screen)(void);
 
 static int add_handler(struct handler_list *list, void (*fn)(void *), void *arg)
 {
@@ -102,6 +104,7 @@ void exit(int status)
     }
     while (fini_done < fini_count)
         __fini_array_start[fini_count - ++fini_done]();
+    if (__evo_store_files) __evo_store_files();
     _Exit(status);
 }
 
@@ -118,6 +121,16 @@ void quick_exit(int status)
 void abort(void)
 {
     _Exit(134);
+}
+
+void __evo_fatal(const char *message)
+{
+    evo_console_write("\n", 1);
+    evo_console_write(message, strlen(message));
+    evo_console_write("\n", 1);
+    evo_console_present();
+    evo_api()->wait_key();
+    abort();
 }
 
 void __evo_assert_fail(const char *expr, const char *file, unsigned line)

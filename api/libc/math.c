@@ -1,4 +1,4 @@
-/* Small self-contained float math implementation for the soft-float target. */
+/* Single-precision math and exact helpers. Everything else is in math_double.c. */
 #include <math.h>
 #include <stdint.h>
 
@@ -21,12 +21,12 @@ double fmax(double x, double y) { if (isnan(x)) return y; if (isnan(y)) return x
 float truncf(float x)
 {
     if (!isfinite(x) || fabsf(x) >= 8388608.0f) return x;
-    return (float)(int32_t)x;
+    return copysignf((float)(int32_t)x, x);
 }
 double trunc(double x)
 {
     if (!isfinite(x) || fabs(x) >= 4503599627370496.0) return x;
-    return (double)(int64_t)x;
+    return copysign((double)(int64_t)x, x);
 }
 float floorf(float x) { float t = truncf(x); return (t > x) ? t - 1.0f : t; }
 double floor(double x) { double t = trunc(x); return (t > x) ? t - 1.0 : t; }
@@ -60,39 +60,6 @@ float sqrtf(float x)
     float y = v.f;
     for (int i = 0; i < 4; i++) y = 0.5f * (y + x / y);
     return y;
-}
-double sqrt(double x)
-{
-    if (isnan(x) || x < 0.0) return (x < 0.0) ? (double)nanf_() : x;
-    if (x == 0.0 || isinf(x)) return x;
-    dbits_t v = { x };
-    v.u = (v.u >> 1) + 0x1FF8000000000000ULL;
-    double y = v.d;
-    for (int i = 0; i < 5; i++) y = 0.5 * (y + x / y);
-    return y;
-}
-
-float fmodf(float x, float y)
-{
-    if (isnan(x) || isnan(y) || !isfinite(x) || y == 0.0f) return nanf_();
-    if (isinf(y) || fabsf(x) < fabsf(y)) return x;
-    while (fabsf(x) >= fabsf(y)) x -= copysignf(floorf(fabsf(x) / fabsf(y)) * fabsf(y), x);
-    if (x == 0.0f) x = copysignf(0.0f, x);
-    return x;
-}
-double fmod(double x, double y)
-{
-    if (isnan(x) || isnan(y) || !isfinite(x) || y == 0.0) return (double)nanf_();
-    if (isinf(y) || fabs(x) < fabs(y)) return x;
-    double q = trunc(x / y);
-    double r = x - q * y;
-    if (!isfinite(q)) {
-        double ax = fabs(x), ay = fabs(y);
-        r = ax;
-        while (r >= ay) r -= ay;
-        r = copysign(r, x);
-    }
-    return r;
 }
 
 static float sin_poly(float r)
@@ -243,7 +210,6 @@ float ldexpf(float x, int exp)
     while (exp < 0) { int s = exp < -126 ? -126 : exp; x *= (fbits_t){ .u = (uint32_t)(127 + s) << 23 }.f; exp -= s; }
     return x;
 }
-double ldexp(double x, int exp) { return (double)ldexpf((float)x, exp); }
 float frexpf(float x, int *exp)
 {
     if (x == 0.0f || !isfinite(x)) { if (exp) *exp = 0; return x; }
@@ -253,17 +219,3 @@ float frexpf(float x, int *exp)
     if (exp) *exp = e;
     return copysignf(v.f, x);
 }
-double frexp(double x, int *exp) { return (double)frexpf((float)x, exp); }
-
-double sin(double x) { return (double)sinf((float)x); }
-double cos(double x) { return (double)cosf((float)x); }
-double tan(double x) { return (double)tanf((float)x); }
-double atan(double x) { return (double)atanf((float)x); }
-double atan2(double y, double x) { return (double)atan2f((float)y, (float)x); }
-double asin(double x) { return (double)asinf((float)x); }
-double acos(double x) { return (double)acosf((float)x); }
-double exp(double x) { return (double)expf((float)x); }
-double log(double x) { return (double)logf((float)x); }
-double log2(double x) { return (double)log2f((float)x); }
-double log10(double x) { return (double)log10f((float)x); }
-double pow(double x, double y) { return (double)powf((float)x, (float)y); }

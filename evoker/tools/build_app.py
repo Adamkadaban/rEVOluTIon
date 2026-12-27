@@ -4,6 +4,7 @@ As a program, builds one source file. api/project.py uses the same functions for
 Makefile projects.
 """
 import argparse
+import functools
 import os
 from pathlib import Path
 import shutil
@@ -28,6 +29,7 @@ FLAGS = ("-mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft "
          "-fvisibility=hidden -Os -ffreestanding -ffunction-sections -fdata-sections "
          "-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables "
          "-fno-common").split()
+HOSTED_FLAGS = [flag for flag in FLAGS if flag != "-ffreestanding"]
 CXX_FLAGS = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 INCLUDES = [x for d in (API, API / "include", API / "include" / "c++") for x in ("-I", str(d))]
 
@@ -69,14 +71,39 @@ def find_libgcc(cc):
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def cxx_library(cc):
+    """Options for the C++ library headers of the compiler, or None if they do not work.
+
+    They come before the SDK's C headers, which they include in turn. api/libcxx replaces
+    the compiler's library.
+    """
+    probe = [cc, *HOSTED_FLAGS, *CXX_FLAGS, "-x", "c++", "-"]
+    found = subprocess.run([*probe, "-E", "-v"], input="", capture_output=True, text=True).stderr
+    start, end = "#include <...> search starts here:", "End of search list."
+    if start not in found or end not in found:
+        return None
+    folders = [line.strip() for line in found.split(start)[1].split(end)[0].splitlines()]
+    folders = [f for f in folders if "c++" in Path(f).parts]
+    order = [API / "include/libstdc++", *folders, API / "include"]
+    options = ["-nostdinc++", "-I", str(API),
+               *(x for f in order for x in ("-isystem", str(f)))]
+    test = "#include <vector>\n#include <string>\n#include <map>\nstd::map<std::string, std::vector<int>> m;\n"
+    check = subprocess.run([*probe, *options, "-fsyntax-only"], input=test,
+                           capture_output=True, text=True)
+    return options if folders and not check.returncode else None
+
+
 def compile_source(cc, source, obj, options=(), cxx_options=()):
     """Compile one C, C++ or assembly file."""
-    language = []
+    flags, language = FLAGS, INCLUDES
     if Path(source).suffix in CXX_SUFFIXES:
-        language = [*CXX_FLAGS, *options, *cxx_options]
+        library = cxx_library(cc)
+        flags = HOSTED_FLAGS if library else FLAGS
+        language = [*CXX_FLAGS, *(library or INCLUDES), *options, *cxx_options]
     elif Path(source).suffix == ".c":
-        language = ["-std=gnu11", *options]
-    subprocess.run([cc, *FLAGS, *INCLUDES, *language, "-c", str(source), "-o", str(obj)], check=True)
+        language = [*INCLUDES, "-std=gnu11", *options]
+    subprocess.run([cc, *flags, *language, "-c", str(source), "-o", str(obj)], check=True)
 
 
 def link_app(cc, ld, objects, elf, entry, heap_min=0, stack_size=evimg.DEFAULT_STACK, flags=0):

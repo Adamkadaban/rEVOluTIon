@@ -11,7 +11,7 @@ typedef signed int     s32;
 /* API table passed to app_main(AppAPI *api). Borrowed for the call; do not
  * modify it or retain table/fb pointers across launches.
  * `fb` is a 320x240 RGB565 back buffer (or direct OS surface on OOM).
- * Struct sizes: v3=124 B, v4=128 B, v5=132 B, v6=144 B.
+ * Struct sizes: v3=124 B, v4=128 B, v5=132 B, v6=152 B.
  */
 #define EVO_API_VERSION 6u
 #define EVO_NO_TRANSPARENT (-1)
@@ -60,6 +60,10 @@ typedef struct AppAPI {
     const void *(*file_find)(const char *name, u32 *size);                 /* 132 */
     int  (*file_write)(const char *name, const void *data, u32 size);      /* 136: replace; 0 ok, -1 error, -2 full */
     int  (*file_delete)(const char *name);              /* 140: 0 ok, -1 missing */
+    /* Go through all files, for example to find level packs. Start with
+     * *cursor = 0; returns each file's data as file_find does, then 0. */
+    const void *(*file_next)(u32 *cursor, char name[9], u32 *size);        /* 144 */
+    u32  (*file_space)(void);                           /* 148: size of the largest file that fits now */
 } AppAPI;
 
 /* Raw key scancodes returned by wait_key()/poll_key(). */

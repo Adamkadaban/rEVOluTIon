@@ -35,31 +35,40 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   `memrchr`, `stpcpy`, `strcasestr`, `strsep`; ctype; stdlib with
   `strtol`/`strtoll`/`strtoul`/`strtoull`, `lldiv`, `qsort`, `bsearch`, and a
   first-fit `malloc`/`calloc`/`realloc`/`free` heap over the rest of the free RAM;
-  `printf`/`snprintf`/`asprintf` on nanoprintf; `perror`; a 40x24 text
+  `printf`/`snprintf`/`asprintf` on nanoprintf; `sscanf`; `strtod`; `setjmp`; files; `perror`; a 40x24 text
   console; `exit`/`atexit`/`at_quick_exit`/`quick_exit`/C++ destructor
   handling).
 - CE-style compatibility layers:
+  - `tice.h`: the parts of the CE's OS headers that make sense here: `os_GetCSC`,
+    `os_GetKey`, `os_ClrHome`, `os_PutStrFull`, `delay`, `msleep`, `randInt`,
+    `rtc_Time` and similar. There are no OS variables, real numbers, LCD, timer or
+    interrupt registers, and no USB.
   - `keypadc.h`: `kb_Scan`, `kb_ScanGroup`, `kb_AnyKey`, `kb_Data`,
     `kb_IsDown`, key constants, and scanning modes backed by `api->key_down`.
     CE keypad interrupts and the ON key are not available on Evo.
-  - `graphx.h`: RGB565 implementation of the common GraphX API using the
-    AppAPI 320x240 RGB565 surface. Sprites are CE 8bpp indexed `gfx_sprite_t`
-    images with 1555 palettes and transparency, conversion, sprites, scaled
-    sprites, tiles, clipping, primitives, and text. There is no 8bpp
-    framebuffer behind it (`fb_blit8` in `evo_lib.h` draws one that you
-    allocate yourself), and some advanced GraphX features such as RLET and full custom fonts are not
-    implemented.
-  - `math.h`: compact single-precision `libm` with `double` wrappers
-    (`sqrt`, trig, inverse trig, `exp`, `log`, `pow`, rounding, `ldexp`,
-    `frexp`; double wrappers mostly compute at float precision).
-  - `time.h`: `clock()` in milliseconds from `api->ticks()`, `time()` anchored
-    to the RTC hour/minute (no date), and `difftime()`.
-  - `compression.h`: bounds-checked ZX7 decoder `evo_zx7_decompress()` and the
-    CE-compatible `zx7_Decompress()` entry point.
-  - `include/c++/`: minimal freestanding C++ headers (`new`, `cstdint`,
-    `cstddef`, `cstdio`, `cstdlib`, `cstring`, `cctype`, `climits`, `cassert`,
-    `ctime`, `cmath`, `utility`, `algorithm`) with placement/nothrow new and
-    `std::` helpers; there are no STL containers or streams yet.
+  - `graphx.h`: the GraphX API with 8bpp palette indexes. As on the CE there is a
+    screen and a buffer, reachable through `gfx_vram` and `gfx_vbuffer`, and palette
+    changes apply to what is already on the screen. The two images use 150 KB of RAM.
+    `gfx_SwapDraw` swaps at most 60 times per second. What is drawn to the screen
+    appears when the program waits or reads keys. While GraphX is active, do not draw
+    with the AppAPI or `printf`.
+  - `fontlibc.h`: proportional fonts and font packs made with the CE's `convfont`
+  - `fileioc.h`: `ti_Open`, `ti_Read`, `ti_Write`, `ti_GetDataPtr`, `ti_Detect` and
+    the other AppVar functions, on archive files. Other variable types are not
+    available. The differences from the CE are listed in the header.
+  - `math.h`: all of C99, with `float` and `double` precision. The CPU has no
+    floating-point unit, so the `float` functions are about six times as fast.
+  - `time.h`: `clock()` in milliseconds, `time()` from the calculator's time of day,
+    without its date, and the calendar functions
+  - `compression.h`: ZX7, ZX0 and LZ4 decompression with the CE's names, and the
+    bounds-checked `evo_zx7_decompress()`
+- C++: programs use the compiler's own library headers with C++17, such as
+  `<vector>`, `<string>`, `<map>`, `<algorithm>`, `<memory>` and `<functional>`.
+  `libcxx/support.cpp` has the functions behind them. Exceptions and RTTI are off, so
+  an error like a bad index in `at()` ends the program with a message. There are no
+  streams, threads or `<regex>`; use `<cstdio>`. If the compiler has no C++ headers
+  (on Debian and Ubuntu, `libstdc++-arm-none-eabi-dev` or, in older releases,
+  `libstdc++-arm-none-eabi-newlib`), the small set in `include/c++/` is used.
 - `project.mk`, `project.py`: Makefile-based project builder
 - `build_app.sh`, `evoker/tools/build_app.py`: build one source file
 - `evoker/tools/evimg.py`: app image checker and ELF conversion
@@ -72,8 +81,8 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   (BSD-2-Clause; see `../THIRD_PARTY_NOTICES.md`)
 - `template/app_template.c`: starter app for the direct `app_main(AppAPI *)` API
 
-Limitations: there are still no `FILE` streams, `wchar.h`, C++ STL
-containers/streams, or hardware keypad interrupts. `%e` and `%g` use `%f` formatting, and out-of-range float exponents
+Limitations: there is no `stdin`, wide character input or output, or hardware keypad
+interrupts. `%e` and `%g` use `%f` formatting, and out-of-range float exponents
 print `err`.
 
 ## Build an app
@@ -106,7 +115,8 @@ The other settings are optional:
 - `STACK_SIZE`: bytes of stack, 16384 by default. EVOKER reports an app that
   overwrote the end of its stack.
 - `DIRECT_SCREEN = 1`: draw on the screen itself, without a back buffer. That
-  leaves 150 KB more RAM, and `api->present()` does nothing.
+  leaves 150 KB more RAM, and `api->present()` does nothing. It is the default for
+  programs that use GraphX, which has its own buffer; `0` turns it off.
 - `FILES`: data files for `make install`, as `NAME=path` (see below)
 - `FILE_NAME`: name of the app file on the calculator, up to 8 letters or digits.
   By default it comes from `NAME`.
@@ -134,10 +144,29 @@ for (;;) {
 
 `keys.quit` is set when the user presses 2nd and ON to turn the calculator off.
 
+### Port a CE program
+
+Most programs that use GraphX, `keypadc`, `fileioc` and `fontlibc` build without
+changes. Keep `src/` and replace the makefile with the one above. Run the CE
+toolchain's `convimg`, `convfont` and `convbin` first if the project uses them; their
+C output and `.8xv` files work here. `int` has 32 bits instead of 24, and code that
+writes to CE hardware addresses has to be replaced.
+
 ### Data files
 
-Levels, pictures and other data can be archive files of their own. An app reads
-them in place, without loading them into RAM:
+Levels, saved games and other data can be archive files of their own. With the C
+runtime, use `fopen()` and the rest of `stdio.h`, or the CE's `fileioc.h`:
+
+```c
+FILE *f = fopen("SCORES", "w");
+if (!f || fprintf(f, "%d\n", best) < 0 || fclose(f)) puts("Not saved.");
+```
+
+Names have 1 to 8 letters or digits, starting with a letter. A file that is open
+for writing stays in RAM and is stored when it is closed, so check the result of
+`fclose()`. A file that has not changed is not stored again.
+
+Direct `app_main` apps, and apps that want the data in place, use the AppAPI:
 
 ```c
 u32 size;
@@ -145,13 +174,15 @@ const u8 *levels = api->file_find("LEVELS", &size);   /* 0 if it is missing */
 ```
 
 `api->file_write(name, data, size)` stores a file and `api->file_delete(name)`
-deletes one. Names have 1 to 8 letters or digits. Writing never moves other
+deletes one. `api->file_next` goes through all files and `api->file_space()` is
+the size of the largest file that fits (1 MB at most). Writing never moves other
 files, because the running app is one of them, and returns -2 when the archive
 is full. Replaced files keep using space until EVOKER cleans up, which it does
 after an app exits when little space is left. For small saves, the four 256-byte
 slots of `api->save_read` and `api->save_write` are simpler.
 
-Store files from a computer with `FILES` and `make install`, or directly:
+Store files from a computer with `FILES` and `make install`, or directly. `.8xv`
+AppVar files work as well:
 
     python3 ../installer/install.py --file LEVELS=levels.bin
 

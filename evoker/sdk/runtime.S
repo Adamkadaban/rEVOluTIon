@@ -204,6 +204,10 @@ ri_set_fb:
     str     r2, [r1, #136]
     adds    r2, r2, #4
     str     r2, [r1, #140]
+    adds    r2, r2, #8             @ file_next, file_space
+    str     r2, [r1, #144]
+    adds    r2, r2, #4
+    str     r2, [r1, #148]
     bl      app_loader             @ app_scan
 ri_done:
     pop     {r4-r6, pc}
@@ -588,7 +592,7 @@ font_ce:
     .p2align 2
     .org 0xF00
 api_table:
-    .space  0x90                  @ AppAPI v6 (144 bytes; v6 adds archive files)
+    .space  0x98                  @ AppAPI v6 (152 bytes; v6 adds archive files)
     .org 0xFC0
 rt_os_fb:
     .space  4

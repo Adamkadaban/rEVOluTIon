@@ -7,7 +7,7 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "480c1cc1b436b90c79d836204b0259ce5ed3c88354c1d1430b647c256ce4254d",
+    "sha256": "d005d7f19112cbfbc0edfb14d0a92db124d16ed7f01e2fd824e78b298156a32e",
     "size": 32256
   },
   "alloc": {
@@ -105,7 +105,7 @@
   ],
   "doom": {
     "file": "apps/doom.evapp",
-    "sha256": "227ba29ee6413d8479528cea7ddac86749c5a99fb3d675c3bcbfcd2bb54620ef",
-    "size": 235484
+    "sha256": "65d214fa445453830b0afe64d3f495a7729a185892a074d8db901b21a3bf6f07",
+    "size": 235512
   }
 }

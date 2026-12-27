@@ -9,7 +9,8 @@ USE_LIBC ?= auto
 HEAP_MIN ?= 0
 STACK_SIZE ?= 0x4000
 # DIRECT_SCREEN = 1 draws on the screen without a back buffer (150 KiB more RAM).
-DIRECT_SCREEN ?= 0
+# By default programs that use GraphX do.
+DIRECT_SCREEN ?= auto
 export NAME TITLE DESCRIPTION ICON APP_SOURCES CFLAGS EXTRA_CFLAGS CXXFLAGS USE_LIBC
 export HEAP_MIN STACK_SIZE DIRECT_SCREEN FILES FILE_NAME
 ifneq ($(origin CC),default)

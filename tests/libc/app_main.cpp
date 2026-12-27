@@ -7,6 +7,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdlib>
+#include <vector>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@ void log_line(const char *s);
 void leave_deep(int depth, int status);
 int check_c(void);
 }
+int check_cxx();
 
 struct Shape {
     virtual int area() const = 0;
@@ -53,6 +55,7 @@ static void quick_second() { log_line("quick second"); }
 extern "C" int main(int argc, char **argv) {
     if (argc != 0 || argv[0] != nullptr) return 99;
     if (!check_c()) return 98;
+    if (!evo_api()->app_count && !check_cxx()) return 94;
 
     alignas(8) unsigned char storage[sizeof(int)];
     int *placed = new (storage) int(7);
@@ -85,11 +88,12 @@ extern "C" int main(int argc, char **argv) {
     case 2: _Exit(9);
     case 3: abort();
     case 4: assert(area == 37); break;
-    case 5: { int *p = new int; free(p); free(p); } break;
+    case 5: { int *volatile p = new int; free(p); free(p); } break;
     case 6:
         at_quick_exit(quick_first);
         at_quick_exit(quick_second);
         quick_exit(23);
+    case 7: return std::vector<int>(3).at(evo_api()->app_count);
     }
     return 96;
 }

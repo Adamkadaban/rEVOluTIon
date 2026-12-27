@@ -1,0 +1,1 @@
+#error "<fstream> is not available on the calculator; use fopen"

@@ -16,11 +16,13 @@ host() {
     dir=$OUT/host-$1; shift
     mkdir -p "$dir"
     objs=
-    for src in string ctype stdlib stdbit malloc printf console compression keypadc graphx math time; do
+    for src in string ctype stdlib stdbit malloc printf console file scanf strtod ce fontlibc compression keypadc graphx math math_double time wchar; do
         gcc -std=gnu11 -O1 -g -ffreestanding -fno-common $WARN -Wno-undef "$@" \
             -I"$API/include" -I"$API" -c "$API/libc/$src.c" -o "$dir/$src.o"
         objs="$objs $dir/$src.o"
     done
+    gcc "$@" -I"$API" -c "$API/libc/font.S" -o "$dir/font.o"
+    objs="$objs $dir/font.o"
     gcc -std=gnu11 -O1 -g -ffreestanding -DEVO_PRINTF_FLOAT=1 "$@" \
         -I"$API/include" -I"$API" -c "$HERE/host_test.c" -o "$dir/test.o"
     nm --defined-only -g $objs "$dir/test.o" |
@@ -29,7 +31,7 @@ host() {
     for o in $objs "$dir/test.o"; do objcopy --redefine-syms="$dir/syms" "$o"; done
     gcc -g "$@" -c "$HERE/host_support.c" -o "$dir/support.o"
     gcc "$@" $objs "$dir/test.o" "$dir/support.o" \
-        -Wl,--defsym=main=evo_test_main -o "$dir/test"
+        -Wl,--defsym=main=evo_test_main -lm -o "$dir/test"
     "$dir/test"
 }
 
@@ -55,7 +57,7 @@ target() {
     (
         cd "$dir/project"
         env NAME=test TITLE=Test USE_LIBC=1 CC="$cc" LD="$ld" \
-            APP_SOURCES="$HERE/app_main.cpp $HERE/app_c.c" CFLAGS="$flags" \
+            APP_SOURCES="$HERE/app_main.cpp $HERE/app_cxx.cpp $HERE/app_c.c" CFLAGS="$flags" \
             python3 "$API/project.py" image
     )
     cp "$dir/project/bin/test.bin" "$dir"

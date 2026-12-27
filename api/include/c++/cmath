@@ -5,6 +5,12 @@ namespace std {
 using ::fabs; using ::sqrt; using ::sin; using ::cos; using ::tan; using ::atan;
 using ::atan2; using ::asin; using ::acos; using ::floor; using ::ceil; using ::trunc;
 using ::round; using ::fmod; using ::exp; using ::log; using ::log2; using ::log10;
+using ::sinh; using ::cosh; using ::tanh; using ::asinh; using ::acosh; using ::atanh;
+using ::cbrt; using ::exp2; using ::expm1; using ::log1p; using ::logb; using ::erf;
+using ::erfc; using ::tgamma; using ::lgamma; using ::rint; using ::nearbyint; using ::lrint;
+using ::llrint; using ::lround; using ::llround; using ::ilogb; using ::hypot;
+using ::remainder; using ::remquo; using ::fdim; using ::fma; using ::modf; using ::scalbn;
+using ::scalbln; using ::nextafter; using ::nexttoward; using ::nan;
 using ::pow; using ::ldexp; using ::frexp; using ::fmin; using ::fmax; using ::copysign;
 inline float fabs(float x) { return ::fabsf(x); }
 inline float sqrt(float x) { return ::sqrtf(x); }
