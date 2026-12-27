@@ -63,14 +63,6 @@
       "size": 1880
     },
     {
-      "id": "doomnano",
-      "title": "DOOM NANO",
-      "desc": "Raycast FPS, 2nd fires",
-      "file": "apps/doomnano.evapp",
-      "sha256": "3ebb03ce9417ece15a4a0ab37d9f7a1bf14c3d2bcbe39bdf873446848a132677",
-      "size": 15080
-    },
-    {
       "id": "fractals",
       "title": "FRACTALS",
       "desc": "Mandelbrot explorer",
