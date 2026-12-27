@@ -11,6 +11,8 @@
 #include <compression.h>
 #include <graphx.h>
 #include <keypadc.h>
+#include "evo_keys.h"
+#include "evo_lib.h"
 #include <math.h>
 #include <time.h>
 #include <stdint.h>
@@ -583,12 +585,94 @@ static int fake_key_down(u16 key)
 static u32 fake_ticks_fn(void) { return (u32)fake_ticks; }
 static void fake_get_time(u32 *h, u32 *m) { *h = fake_hour; *m = fake_minute; }
 
+static u16 queued[4];
+static unsigned queued_count;
+static u16 fake_poll_key(void)
+{
+    if (!queued_count) return 0;
+    u16 key = queued[0];
+    queued_count--;
+    for (unsigned i = 0; i < queued_count; i++) queued[i] = queued[i + 1];
+    return key;
+}
+static u32 fake_time;
+static u32 keys_ticks(void) { return fake_time; }
+static u16 fake_power_off(void) { return K_CLEAR; }
+
+static void test_keys(void)
+{
+    AppAPI api;
+    EvoKeys k;
+    memset(&api, 0, sizeof api);
+    memset(&k, 0, sizeof k);
+    memset(held_raw, 0, sizeof held_raw);
+    api.key_down = fake_key_down;
+    api.poll_key = fake_poll_key;
+    api.ticks = keys_ticks;
+    fake_time = 5000;
+
+    held_raw[K_ENTER] = 1;              /* still down from the launcher */
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_held(&k, K_ENTER) && !evo_key_pressed(&k, K_ENTER));
+    held_raw[K_ENTER] = 0;
+    held_raw[K_UP] = held_raw[64] = 1;
+    queued[0] = K_UP; queued_count = 1; /* the event of a held key is no tap */
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_released(&k, K_ENTER) && evo_key_pressed(&k, K_UP) && evo_key_held(&k, 64));
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_held(&k, K_UP) && !evo_key_pressed(&k, K_UP));
+    CHECK(!evo_key_held(&k, 0) && !evo_key_held(&k, 65));
+
+    memset(held_raw, 0, sizeof held_raw);
+    fake_time += 20;
+    queued[0] = K_UP; queued_count = 1; /* late repeat of a key that just went up */
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_released(&k, K_UP) && !queued_count);
+
+    queued[0] = K_D1; queued[1] = K_D1; queued_count = 2;   /* two quick taps */
+    fake_time += 500;
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_pressed(&k, K_D1) && queued_count == 1);
+    evo_keys_scan(&api, &k);
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_released(&k, K_D1) && !queued_count);
+
+    queued[0] = K_CLEAR; queued_count = 1;
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_pressed(&k, K_CLEAR) && !k.quit);
+    api.poll_key = fake_power_off;
+    evo_keys_scan(&api, &k);
+    CHECK(k.quit);
+}
+
+static void test_blit8(void)
+{
+    static u16 fb[320 * 240 + 1], palette[256];
+    static u8 src[4 * 12] __attribute__((aligned(4)));
+    AppAPI api;
+    memset(&api, 0, sizeof api);
+    for (int i = 0; i < 256; i++) palette[i] = (u16)(i * 257);
+    for (int i = 0; i < 48; i++) src[i] = (u8)(i * 5 + 1);
+    for (int x = 4; x < 8; x++) {       /* aligned and unaligned paths agree */
+        memset(fb, 0, sizeof fb);
+        api.fb = fb;
+        fb_blit8(&api, x, 2, 7, 4, src, 12, palette);
+        for (int row = 0; row < 6; row++)
+            for (int i = 0; i < 9; i++)
+                CHECK(fb[(row + 1) * 320 + x - 1 + i] ==
+                      (row >= 1 && row <= 4 && i >= 1 && i <= 7 ?
+                       palette[src[(row - 1) * 12 + i - 1]] : 0));
+    }
+}
+
 static void test_keypadc(void)
 {
     AppAPI api;
     memset(&api, 0, sizeof api);
     api.api_version = 5;
     api.key_down = fake_key_down;
+    api.poll_key = fake_poll_key;
+    api.ticks = keys_ticks;
     __evo_crt_state.api = &api;
     memset(held_raw, 0, sizeof held_raw);
 
@@ -881,6 +965,8 @@ int evo_test_main(void)
     test_extended_stdlib();
     test_bit_helpers();
     test_console();
+    test_keys();
+    test_blit8();
     test_keypadc();
     test_graphx();
     test_math_time();

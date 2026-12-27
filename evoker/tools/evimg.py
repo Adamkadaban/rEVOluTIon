@@ -1,46 +1,36 @@
-"""Little-endian calculator app images and ARM ELF conversion."""
+"""App images (EVXA): code and constants run in place from the archive.
+
+Layout: 64-byte header, text (code and constants, never copied), initial RAM
+image (GOT first, then data), and a table of RAM word offsets to relocate.
+Words at or above RAM_LINK move with the RAM block and words at or above
+TEXT_LINK move with the archive file. See evoker/sdk/app_loader.c.
+"""
 import struct
 
-APP_IMAGE_MAX = BSS_OFFSET = 0x10000
-APP_BSS_MAX = 0xF000
-APP_SCRATCH_SIZE = 0x1F000
-EV2I_MAGIC = b"EV2I"
-EV2I_VERSION = 2
-EV2I_HEADER_SIZE = 32
-EV2I_MAX_SIZE = 0x20020
-APP_PACKAGE_MAX = 0x20080
-HEADER = struct.Struct("<4sHH6I")
-FIELDS = "magic version header_size image_size entry_offset bss_size fixup_count fixup_offset flags".split()
+MAGIC = b"EVXA"
+VERSION = 1
+HEADER = struct.Struct("<4sHH9I20x")
+HEADER_SIZE = 64
+FIELDS = ("magic version header_size text_size data_size bss_size heap_min "
+          "stack_size entry got reloc_count flags").split()
+FLAG_DIRECT_SCREEN = 1          # the app draws on the screen, without a back buffer
+TEXT_LINK = 0x08000000          # api/app.ld
+RAM_LINK = 0x20000000
+IMAGE_MAX = 0x200000            # sanity bound; the archive itself is 3 MiB
+RAM_MAX = 0x180000
+DEFAULT_STACK = 0x4000
+MIN_STACK = 0x400
+
+R_ARM_ABS32, R_ARM_TARGET1, R_ARM_GOT_BREL = 2, 38, 26
+IGNORED = (0, 40)               # R_ARM_NONE, R_ARM_V4BX
+# PC24, REL32, Thumb branches, CALL/JUMP24, PREL31, PC-relative MOVW/T.
+PC_REL = {1, 3, 10, 28, 29, 30, 42, 45, 46, 49, 50, 51, 52, 53, 54, 102, 103}
+SHF_ALLOC = 2
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
-
-
-def parse_ev2i_header(data):
-    require(len(data) >= HEADER.size, "truncated EV2I header")
-    return dict(zip(FIELDS, HEADER.unpack_from(data)))
-
-
-def validate_ev2i(data, avail=None):
-    n = len(data) if avail is None else avail
-    require(32 <= n <= min(len(data), EV2I_MAX_SIZE), "invalid EV2I length")
-    h = parse_ev2i_header(data)
-    require(h["magic"] == EV2I_MAGIC and h["version"] == 2 and
-            h["header_size"] == 32 and not h["flags"], "invalid EV2I header")
-    size, entry, bss = h["image_size"], h["entry_offset"], h["bss_size"]
-    require(0 < size <= APP_IMAGE_MAX and not size % 4, "invalid image size")
-    require(entry < size and not entry % 2, "invalid entry offset")
-    require(bss <= APP_BSS_MAX and not bss % 8, "invalid BSS size")
-    start = h["fixup_offset"]
-    require(start == 32 + size and start + 4*h["fixup_count"] == n,
-            "invalid fixup table length or offset")
-    previous = -1
-    for (off,) in struct.iter_unpack("<I", memoryview(data)[start:n]):
-        require(previous < off <= size-4 and not off % 4, "invalid fixup offset or order")
-        previous = off
-    return h
 
 
 class Elf:
@@ -91,57 +81,85 @@ def object_entry(data):
     raise ValueError("expected _start or app_main (use extern \"C\" in C++)")
 
 
-# NONE, PC24, REL32, Thumb branches, CALL/JUMP24, PREL31, PC-relative MOVW/T.
-PC_REL = {0, 1, 3, 10, 28, 29, 30, 40, 42, 45, 46, 49, 50, 51, 52, 53, 54, 102, 103}  # 40=V4BX marker, no fixup
+def is_image(data):
+    return bytes(data[:4]) == MAGIC
 
 
-def parse_elf_image(elf_bytes):
+def validate(data):
+    """Check one complete image and return its header fields."""
+    require(HEADER_SIZE <= len(data) <= IMAGE_MAX, "not an app image (invalid length)")
+    h = dict(zip(FIELDS, HEADER.unpack_from(data)))
+    require(h["magic"] == MAGIC and h["version"] == VERSION and
+            h["header_size"] == HEADER_SIZE, "not an app image (invalid header)")
+    sizes = [h[k] for k in ("text_size", "data_size", "bss_size", "heap_min", "stack_size")]
+    require(not any(s % 4 for s in sizes), "image sizes must be word multiples")
+    require(h["entry"] < h["text_size"] and not h["entry"] % 2, "invalid image entry")
+    require(h["got"] % 4 == 0 and h["got"] <= h["data_size"], "invalid image GOT offset")
+    require(not h["flags"] & ~FLAG_DIRECT_SCREEN, "image needs a newer SDK")
+    require(h["stack_size"] >= MIN_STACK, f"the stack needs at least {MIN_STACK} bytes")
+    require(sum(sizes[1:]) < RAM_MAX, "image needs more RAM than the calculator has")
+    start = HEADER_SIZE + h["text_size"] + h["data_size"]
+    require(start + 4 * h["reloc_count"] == len(data), "image length does not match its header")
+    previous = -4
+    for i, (off,) in enumerate(struct.iter_unpack("<I", memoryview(data)[start:])):
+        require(not off % 4 and previous < off < h["data_size"], "invalid image relocation")
+        previous = off
+        value, = struct.unpack_from("<I", data, HEADER_SIZE + h["text_size"] + off)
+        require(value == 0 or TEXT_LINK <= value <= TEXT_LINK + h["text_size"] or
+                RAM_LINK <= value <= RAM_LINK + sum(sizes[1:3]),
+                "image relocation points outside the image")
+    return h
+
+
+def from_elf(elf_bytes, heap_min=0, stack_size=DEFAULT_STACK, flags=0):
+    """Convert an executable linked with api/app.ld and --emit-relocs."""
     elf = Elf(elf_bytes, 2)
-    require(elf.names.count(b".image") == 1 and elf.names.count(b".bss") <= 1,
-            "missing or duplicate image/BSS")
-    idx = elf.names.index(b".image")
-    image = elf.contents(idx, 1)
-    require(elf.sections[idx][3] == 0 and 0 < len(image) <= APP_IMAGE_MAX,
-            "invalid .image address or size")
-    bss = 0
-    if b".bss" in elf.names:
-        s = elf.sections[elf.names.index(b".bss")]
-        require(s[1] == 8 and s[3] == BSS_OFFSET, "invalid .bss type/address")
-        bss = s[5]
-    require(elf.entry & 1, "entry point must be Thumb (bit 0 set)")
-    offsets = []
+
+    def section(name, kind=1):
+        require(elf.names.count(name) == 1, f"missing or duplicate {name.decode()} section")
+        i = elf.names.index(name)
+        return i, elf.sections[i], elf.contents(i, kind) if kind == 1 else b""
+
+    text_i, text_s, text = section(b".text")
+    _, got_s, got = section(b".got")
+    data_i, data_s, data = section(b".data")
+    _, bss_s, _ = section(b".bss", 8)
+    require(text_s[3] == TEXT_LINK and got_s[3] == RAM_LINK, "app linked at the wrong address")
+    require(data_s[3] == RAM_LINK + len(got) and not len(got) % 4, "data must follow the GOT")
+    ram = got + data
+    require(bss_s[3] == RAM_LINK + len(ram), "BSS must follow data")
+    require(elf.entry & 1 and TEXT_LINK <= elf.entry < TEXT_LINK + len(text),
+            "entry point must be Thumb code in the text section")
+
+    offsets = {i for i in range(0, len(got), 4) if struct.unpack_from("<I", got, i)[0]}
     for i, s in enumerate(elf.sections):
-        if s[2] & 2 and s[5] and elf.names[i] not in (b".image", b".bss"):
-            raise ValueError(f"unexpected allocated section {elf.names[i]!r}")
-        if s[1] not in (4, 9) or s[7] != idx:
+        if s[1] not in (4, 9) or not elf.sections[s[7]][2] & SHF_ALLOC:
             continue
-        require(s[1] == 9 and s[9] == 8 and not s[5]%8, "expected ARM REL entries")
+        require(s[1] == 9 and s[9] == 8, "expected ARM REL entries")
         symbols = elf.symbols(s[6])
-        for off, info in struct.iter_unpack("<II", elf.contents(i, 9)):
-            kind, sym = info & 255, info >> 8
-            if kind in (0, 40):              # NONE / V4BX marker
+        names = elf.contents(elf.sections[s[6]][6], 3)
+        for addr, info in struct.iter_unpack("<II", elf.contents(i, 9)):
+            kind, sym = info & 255, symbols[info >> 8]
+            if kind in IGNORED or kind == R_ARM_GOT_BREL:
                 continue
-            require(sym < len(symbols), "invalid relocation symbol")
-            _, _, _, binding, _, section = symbols[sym]
+            label = elf.string(names, sym[0]).decode("ascii", "replace") or f"section {sym[5]}"
             if kind in PC_REL:
-                # A PC-relative reference to a moved internal target is
-                # unchanged when the image shifts. Absolute or undefined
-                # targets would need a different fixup and are rejected.
-                require(0 < section < len(elf.sections) and
-                        elf.sections[section][2] & 2,
-                        f"unsupported PC-relative relocation {kind} to "
-                        f"absolute/undefined symbol at {off:#x}")
+                # Text and RAM move separately, so only text can be reached this way.
+                require(s[7] == text_i and sym[5] in (0, text_i),
+                        f"PC-relative reference to {label} at {addr:#x}; "
+                        "compile with the flags from build_app.py")
                 continue
-            require(kind in (2, 38), f"unsupported ARM relocation {kind} at {off:#x}; use word relocations")
-            if section == 0xfff1 or (not section and binding >> 4 == 2):
+            require(kind in (R_ARM_ABS32, R_ARM_TARGET1),
+                    f"unsupported ARM relocation {kind} against {label} at {addr:#x}")
+            if sym[5] == 0xFFF1 or not sym[5]:          # absolute, or undefined weak
                 continue
-            require(0 < section < len(elf.sections), "undefined or invalid relocation symbol")
-            offsets.append(off)
-    header = HEADER.pack(EV2I_MAGIC, 2, 32, len(image), elf.entry & ~1,
-                         bss, len(offsets), 32+len(image), 0)
-    result = header + image + struct.pack(f"<{len(offsets)}I", *sorted(offsets))
-    validate_ev2i(result)
-    return result
-
-
-build_ev2i_from_elf = parse_elf_image
+            require(s[7] == data_i, f"address of {label} stored in constant data at {addr:#x}; "
+                                    "compile with the flags from build_app.py")
+            off = addr - RAM_LINK
+            require(not off % 4, f"unaligned pointer to {label} at {addr:#x}")
+            offsets.add(off)
+    header = HEADER.pack(MAGIC, VERSION, HEADER_SIZE, len(text), len(ram), bss_s[5],
+                         heap_min, stack_size, (elf.entry & ~1) - TEXT_LINK, 0, len(offsets), flags)
+    image = header + text + ram + struct.pack(f"<{len(offsets)}I", *sorted(offsets))
+    validate(image)
+    return image

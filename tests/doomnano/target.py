@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a built DOOM NANO image on an emulated bare Cortex-M33.
 
-usage: target.py [IMAGE] [--seeds N] [--frames N] [--mhz N]
+usage: target.py [APP] [--seeds N] [--frames N] [--mhz N]
 
 Seed 0 holds UP from the spawn point; other seeds play random input. Needs
 arm-none-eabi-gcc and qemu-system-arm. See target.c for what is checked.
@@ -16,7 +16,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "evoker" / "tools"))
-import evimg  # noqa: E402
+import evopack  # noqa: E402
 
 LINK = """
 SECTIONS {
@@ -28,18 +28,19 @@ SECTIONS {
 """
 
 parser = argparse.ArgumentParser()
-parser.add_argument("image", nargs="?", type=Path, default=ROOT / "build" / "doomnano.bin")
+parser.add_argument("image", nargs="?", type=Path, default=ROOT / "jailbreak" / "apps" / "doomnano.evapp")
 parser.add_argument("--seeds", type=int, default=6)
 parser.add_argument("--frames", type=int, default=600)
 parser.add_argument("--mhz", type=int, default=100)
 args = parser.parse_args()
 
-evimg.validate_ev2i(args.image.read_bytes())
+image = evopack.validate_app_package(args.image.read_bytes())[evopack.APP_HEADER_SIZE:]
 with tempfile.TemporaryDirectory(dir=HERE) as tmp:
     tmp = Path(tmp)
     (tmp / "link.ld").write_text(LINK)
+    (tmp / "app.bin").write_bytes(image)
     (tmp / "app.S").write_text(f'.section .app,"a"\n.balign 8\n.global app_file\n'
-                               f'app_file: .incbin "{args.image.resolve()}"\n')
+                               f'app_file: .incbin "{tmp / 'app.bin'}"\n')
     failed = False
     for seed in range(args.seeds):
         elf = tmp / "run.elf"

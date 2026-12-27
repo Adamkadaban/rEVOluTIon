@@ -29,7 +29,7 @@ After a reboot, open the Python App and run EVOSETUP to restore EVOKER.
 
 ## Choose your apps
 
-The installer lets you choose which bundled apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md).
+The installer lets you choose which bundled apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md). Doom needs your own WAD file and is [installed separately](apps/doom/README.md).
 
 ## Build from source
 
@@ -39,7 +39,7 @@ Clone the repository instead of downloading the release ZIP:
 git clone https://github.com/Adamkadaban/rEVOluTIon.git
 ```
 
-Building from source requires an ARM C compiler (`arm-none-eabi-gcc`, `arm-linux-gnueabihf-gcc`, or Clang) and the LLVM tools `ld.lld` (or GNU ARM `ld`), `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
+Building from source requires an ARM C compiler (`arm-none-eabi-gcc` or `arm-linux-gnueabihf-gcc`) and the LLVM tools `ld.lld`, `llvm-objcopy`, `llvm-objdump`, and `llvm-nm` in your `PATH`. On Windows, install the Arm GNU Toolchain and LLVM, then add their `bin` folders to `PATH`.
 
 Build a package with selected apps:
 

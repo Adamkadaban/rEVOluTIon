@@ -35,6 +35,18 @@ from 2048 by Gabriele Cirulli, distributed under the MIT License:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
 
+## Doom
+
+The engine in `apps/doom/src` is a modified copy of
+[doomgeneric](https://github.com/ozkl/doomgeneric), which is based on
+[Chocolate Doom](https://www.chocolate-doom.org/) and the Doom source release:
+
+> Copyright (C) 1993-1996 Id Software, Inc.
+> Copyright (C) 2005-2014 Simon Howard
+
+It is free software under the GNU General Public License, version 2 or any later
+version. The license text is in `apps/doom/LICENSE`. No game data is included.
+
 ## Doom Nano
 
 The code in `apps/doomnano/doomnano.c` is a port of Doom Nano CE by Alvajoy

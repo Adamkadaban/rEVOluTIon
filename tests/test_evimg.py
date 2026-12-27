@@ -1,82 +1,82 @@
-import shutil
+import os
+import pathlib
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
-from pathlib import Path
 
-from evoker.tools import evimg as e
-from evoker.tools.build_app import build_app
+REPO = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "evoker" / "tools"))
+import build_app  # noqa: E402
+import evimg  # noqa: E402
+
+SOURCE = """
+#include <evo_api.h>
+int counter = 7;
+const char *names[] = {"one", "two"};
+int *slots[] = {&counter};
+char big[100000];
+int main(void) { big[counter] = names[counter & 1][0]; return *slots[0] + big[7]; }
+"""
 
 
-class TestImage(unittest.TestCase):
-    def test_validation(self):
-        data = e.HEADER.pack(b"EV2I", 2, 32, 8, 2, 8, 2, 40, 0) + bytes(12) + struct.pack("<I", 4)
-        self.assertEqual(e.validate_ev2i(data + b"x", 48)["entry_offset"], 2)
-        for bad in (data[:-1], data+b"x", b""):
-            with self.assertRaises(ValueError):
-                e.validate_ev2i(bad)
-        for pos, value in [(0,0),(4,1),(6,0),(8,7),(8,65540),(12,1),(12,8),
-                           (16,4),(16,61448),(20,1),(24,39),(28,1),(44,0),(44,2),(44,8)]:
-            bad = bytearray(data)
-            struct.pack_into("<I", bad, pos, value)
-            with self.assertRaises(ValueError):
-                e.validate_ev2i(bad)
+def build_project(source, folder):
+    project = pathlib.Path(folder)
+    (project / "src").mkdir()
+    (project / "src/main.c").write_text(source)
+    env = {**os.environ, "NAME": "big", "TITLE": "Big", "HEAP_MIN": "0x1000"}
+    subprocess.run([sys.executable, str(REPO / "api/project.py"), "image"], cwd=project, env=env,
+                   check=True, capture_output=True, text=True)
+    return (project / "bin/big.bin").read_bytes()
 
-    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc"), "needs ARM GCC")
-    def test_relocations(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
-            src = Path(tmp)/"test.c"
-            src.write_text("""
-volatile int global=3, zero;
-extern int missing __attribute__((weak));
-int *volatile weakptr=&missing;
-const char *volatile strings[]={"one","two"};
-static void __attribute__((constructor)) init(void){zero=global;}
-void (*volatile funcs[])(void)={init};
-int app_main(int i){ funcs[0](); return strings[i][0]+zero+global+(weakptr!=0); }
-""")
-            data = build_app(src, src.with_suffix(".bin"), "arm-none-eabi-gcc", True,
-                             "arm-none-eabi-ld")
-            h = e.validate_ev2i(data)
-            self.assertEqual(h["bss_size"], 8)
-            self.assertGreaterEqual(h["fixup_count"], 9)
-            raw = bytearray(next(Path(tmp).glob("*/app.elf")).read_bytes())
-            self.assertEqual(e.parse_elf_image(raw), data)
-            raw_no_thumb = bytearray(raw)
-            struct.pack_into("<I", raw_no_thumb, 24, 0)
-            with self.assertRaisesRegex(ValueError, "Thumb"):
-                e.parse_elf_image(raw_no_thumb)
-            elf = e.Elf(raw, 2)
-            rel = next(s for s in elf.sections if s[1]==9 and s[7]==elf.names.index(b".image"))
-            kinds = raw[rel[4]+4:rel[4]+rel[5]:8]
-            self.assertIn(38, kinds)
-            self.assertEqual(kinds.count(2)+kinds.count(38)-1, h["fixup_count"])
-            pos = rel[4]+8*kinds.index(38)
-            for off in (1, h["image_size"]):
-                bad = raw.copy()
-                struct.pack_into("<I", bad, pos, off)
-                with self.assertRaisesRegex(ValueError, "fixup"):
-                    e.parse_elf_image(bad)
-            raw[pos+4] = 47
-            with self.assertRaisesRegex(ValueError, "unsupported ARM relocation"):
-                e.parse_elf_image(raw)
 
-    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-ld"),
-                         "needs ARM GCC and ld")
-    def test_rejects_pc_relative_relocation_to_absolute_symbol(self):
-        import subprocess
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
-            tmp = Path(tmp)
-            (tmp / "a.s").write_text(
-                ".syntax unified\n.thumb\n.section .image,\"ax\",%progbits\n"
-                ".global _start\n.thumb_func\n_start:\n  .word abs_sym - .\n")
-            (tmp / "a.ld").write_text(
-                "SECTIONS { .image 0 : { KEEP(*(.image)) } "
-                ".bss 0x10000 (NOLOAD) : { *(.bss*) } } abs_sym = 0x12345678;\n")
-            subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m33+nodsp", "-mthumb",
-                            "-c", str(tmp / "a.s"), "-o", str(tmp / "a.o")], check=True)
-            subprocess.run(["arm-none-eabi-ld", "--emit-relocs", "-T", str(tmp / "a.ld"),
-                            "--entry", "_start", "-o", str(tmp / "a.elf"),
-                            str(tmp / "a.o")], check=True)
-            with self.assertRaisesRegex(ValueError, "PC-relative"):
-                e.parse_elf_image((tmp / "a.elf").read_bytes())
+class ImageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory(dir=REPO / "tests") as td:
+            cls.image = build_project(SOURCE, td)
+
+    def test_pointers_are_relocated_in_ram_only(self):
+        h = evimg.validate(self.image)
+        self.assertGreater(h["bss_size"], 100000)
+        self.assertEqual(h["heap_min"], 0x1000)
+        ram = 64 + h["text_size"]
+        table = struct.unpack_from(f"<{h['reloc_count']}I", self.image, ram + h["data_size"])
+        values = [struct.unpack_from("<I", self.image, ram + off)[0] for off in table]
+        self.assertTrue(any(evimg.TEXT_LINK <= v < evimg.RAM_LINK for v in values))
+        self.assertTrue(any(v >= evimg.RAM_LINK for v in values))
+
+    def test_rejects_damage(self):
+        h = evimg.validate(self.image)
+        last = len(self.image) - 4
+        for off, value in ((8, h["text_size"] + 4), (28, h["text_size"]),
+                           (last, h["data_size"]), (24, 0x200000)):
+            bad = bytearray(self.image)
+            struct.pack_into("<I", bad, off, value)
+            with self.subTest(off=off), self.assertRaises(ValueError):
+                evimg.validate(bytes(bad))
+        with self.assertRaises(ValueError):
+            evimg.validate(self.image[:-4])
+
+
+class RelocationTests(unittest.TestCase):
+    def build(self, source, flags):
+        with tempfile.TemporaryDirectory(dir=REPO / "tests") as td:
+            td = pathlib.Path(td)
+            (td / "app.c").write_text(source)
+            cc = build_app.find_cc()
+            subprocess.run([cc, *flags, "-c", str(td / "app.c"), "-o", str(td / "app.o")], check=True)
+            return build_app.link_app(cc, build_app.find_ld(), [td / "app.o"], td / "app.elf", "app_main")
+
+    def test_rejects_code_that_is_not_position_independent(self):
+        source = "int value = 3; int app_main(void) { return value; }"
+        self.assertTrue(evimg.is_image(self.build(source, build_app.FLAGS)))
+        absolute = [f for f in build_app.FLAGS if "pic" not in f.lower()]
+        for extra in ([], ["-fPIC"]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "build_app.py|unsupported"):
+                self.build(source, [*absolute, *extra])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,4 @@
-/* Runs a built EV2I image on a bare Cortex-M33 (QEMU mps2-an505), as a stand-in
+/* Runs a built app image on a bare Cortex-M33 (QEMU mps2-an505), as a stand-in
  * for the calculator's loader. target.py builds and runs it.
  *
  * Differences from the host tests: this executes the real ARM code, relocated,
@@ -11,14 +11,15 @@
 #include "evo_api.h"
 
 #define REG(a) (*(volatile u32 *)(a))
-#define SCRATCH   0x38000000u           /* the MPU leaves only these open */
+#define RAM       0x38000000u           /* the MPU leaves only these open */
 #define FB        0x38080000u
 #define STACK     0x38100000u
 #define STACK_SIZE 4096u
 /* Odd seeds roll the clock over 32 bits a few seconds into the game. */
 #define TICK_BASE (SEED % 2 ? 0u - 5000u : 1000u)
-#define IMAGE_MAX 0x10000u
-#define SCRATCH_SIZE 0x1F000u
+#define RAM_SIZE  0x10000u
+#define TEXT_LINK 0x08000000u
+#define RAM_LINK  0x20000000u
 
 extern const u32 app_file[];
 extern u32 stack_top[];
@@ -144,8 +145,8 @@ __attribute__((used)) static void report_fault(u32 *frame)
     hex("FAULT cfsr=", REG(0xE000ED28));
     hex(" hfsr=", REG(0xE000ED2C));
     hex(" addr=", REG(0xE000ED34));
-    hex(" image pc=", pc - SCRATCH);
-    hex(" lr=", lr - SCRATCH);
+    hex(" text pc=", pc - (u32)(app_file + 16));
+    hex(" lr=", lr - (u32)(app_file + 16));
     num(" after presents=", presents);
     put("\n");
     finish(5);
@@ -163,12 +164,12 @@ static void region(u32 n, u32 base, u32 size, u32 ap, u32 xn)
     REG(0xE000EDA0) = ((base + size - 1) & ~31u) | 1;
 }
 
-__attribute__((naked)) static int call_app(u32 entry, AppAPI *api, u32 sp)
+__attribute__((naked)) static int call_app(u32 entry, AppAPI *api, u32 sp, u32 got)
 {
     /* Run on PSP with a hard limit. */
-    __asm__("push {r4, lr}\n mov r3, r0\n mov r0, r1\n sub r1, r2, #4096\n"
+    __asm__("push {r8, r9, r10, lr}\n mov r9, r3\n mov r3, r0\n mov r0, r1\n sub r1, r2, #4096\n"
             "msr psp, r2\n msr psplim, r1\n mov r2, #2\n msr control, r2\n isb\n"
-            "blx r3\n mov r2, #0\n msr control, r2\n isb\n pop {r4, pc}\n");
+            "blx r3\n mov r2, #0\n msr control, r2\n isb\n pop {r8, r9, r10, pc}\n");
 }
 
 int main(void)
@@ -177,13 +178,16 @@ int main(void)
     REG(0xE000ED14) |= 1u << 3 | 1u << 4;       /* trap unaligned and x/0 */
 
     const u32 *h = app_file;                    /* validated by target.py */
-    u32 size = h[2], bss = h[4], fixups = h[5];
-    u8 *base = (u8 *)SCRATCH;
-    /* Poison everything first: the loader only promises image and BSS. */
-    for (u32 i = 0; i < SCRATCH_SIZE; i += 4) REG(SCRATCH + i) = 0xDEADBEEFu;
-    for (u32 i = 0; i < size; i += 4) REG(SCRATCH + i) = h[8 + i / 4];
-    for (u32 i = 0; i < bss; i += 4) REG(SCRATCH + IMAGE_MAX + i) = 0;
-    for (u32 i = 0; i < fixups; i++) *(u32 *)(base + h[8 + size / 4 + i]) += SCRATCH;
+    u32 text = h[2], data = h[3], bss = h[4], relocs = h[9];
+    const u32 *src = h + 16 + text / 4;
+    /* Poison everything first: the loader only promises data and BSS. */
+    for (u32 i = 0; i < RAM_SIZE; i += 4) REG(RAM + i) = 0xDEADBEEFu;
+    for (u32 i = 0; i < data; i += 4) REG(RAM + i) = *src++;
+    for (u32 i = 0; i < bss; i += 4) REG(RAM + data + i) = 0;
+    for (; relocs; relocs--, src++) {
+        u32 v = REG(RAM + *src);
+        REG(RAM + *src) = v >= RAM_LINK ? v - RAM_LINK + RAM : v - TEXT_LINK + (u32)(h + 16);
+    }
     for (u32 i = 0; i < STACK_SIZE; i += 4) REG(STACK + i) = 0xA5A5A5A5u;
 
     void (**slots)(void) = (void *)&table;
@@ -191,16 +195,15 @@ int main(void)
     table.fb = (volatile u16 *)FB;
     table.ticks = ticks; table.delay_ms = delay_ms; table.present = present;
     table.key_down = key_down; table.poll_key = poll_key;
-    table.api_version = 5;
+    table.api_version = 6;
 
-    /* Only these are accessible: loader code, its data, image (read-only),
-     * BSS, framebuffer, stack. Everything else faults. */
+    /* Only these are accessible: loader code and the app's text, loader data,
+     * the app's data and BSS, framebuffer, stack. Everything else faults. */
     region(0, 0x10000000, 0x200000, 3, 0);
     region(1, 0x38200000, 0x100000, 1, 1);
-    region(2, SCRATCH, (size + 31) & ~31u, 3, 0);
-    region(3, SCRATCH + IMAGE_MAX, (bss + 31) & ~31u, 1, 1);
-    region(4, FB, 320 * 240 * 2, 1, 1);
-    region(5, STACK, STACK_SIZE, 1, 1);
+    region(2, RAM, (data + bss + 31) & ~31u, 1, 1);
+    region(3, FB, 320 * 240 * 2, 1, 1);
+    region(4, STACK, STACK_SIZE, 1, 1);
     REG(0xE000EDC0) = 0xFF;
     REG(0xE000ED94) = 1;
     __asm__ volatile("dsb\n isb");
@@ -208,7 +211,7 @@ int main(void)
     REG(0xE000E014) = 0xFFFFFF; REG(0xE000E018) = 0; REG(0xE000E010) = 5;
     last_tick = REG(0xE000E018);
 
-    int result = call_app((SCRATCH + h[3]) | 1, &table, STACK + STACK_SIZE);
+    int result = call_app(((u32)(h + 16) + h[7]) | 1, &table, STACK + STACK_SIZE, RAM + h[8]);
     num("returned ", (u32)result);
     num(" presents=", presents);
     num(" game_ms=", ticks() - TICK_BASE);

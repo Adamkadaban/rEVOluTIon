@@ -147,25 +147,7 @@ pram_mod_loop:
     cmp     r4, #26
     blo     pram_mod_loop
 pram_mods_done:
-    @ evpa..evpp: archive-installed EVOKER apps
-    movw    r0, #0xE804
-    strh    r0, [sp, #0]
-    movw    r0, #0xE815
-    strh    r0, [sp, #2]
-    movw    r0, #0xE80F
-    strh    r0, [sp, #4]
-    movs    r4, #0
-pram2_loop:
-    movw    r0, #0xE800
-    add     r0, r0, r4
-    strh    r0, [sp, #6]
-    movs    r0, #0x11
-    mov     r1, sp
-    movs    r2, #8
-    bl      persist_remove_archive
-    adds    r4, r4, #1
-    cmp     r4, #16
-    blo     pram2_loop
+    bl      app_loader + 20         @ app_remove_all: evpa .. evpz and app data
     movs    r0, #0x11
     adr.w   r1, evosetup_tokens
     movs    r2, #16
@@ -329,60 +311,13 @@ persist_recreate_py2ram:
     add     sp, sp, #16
     pop     {r3-r7, pc}
 
-@ Keep the allocated-handle count one below the handle-table capacity so that
-@ freeing handles during uninstall does not trigger a downward-heap compaction.
-@ Small main-heap blocks allocated here are intentionally left until reboot.
-.equ HEAP_STRUCT, 0x2009B214
-persist_handle_guard:
-    push    {r4-r6, lr}
-    movw    r4, #:lower16:HEAP_STRUCT
-    movt    r4, #:upper16:HEAP_STRUCT
-phg_loop:
-    ldr     r5, [r4, #0x24]
-    ldr     r6, [r4, #0x28]
-    subs    r5, r5, r6
-    lsrs    r5, r5, #2
-    subs    r5, r5, #1
-    ldr     r6, [r4, #0x38]
-    cmp     r6, r5
-    bge     phg_done
-    movs    r0, #1
-    movs    r1, #16
-    bl      fw_call_alloc
-    cbz     r0, phg_done
-    b       phg_loop
-phg_done:
-    pop     {r4-r6, pc}
-
 @ Delete one variable by token name/class through the OS directory helper.
 @ r0 = zero-terminated token name, r1 = class. Missing entries return quietly.
-@ The OS shrinks its variable table by 4 bytes per deletion, which compacts the
-@ downward heap and moves the executing resident. Temporarily shrink the table
-@ block's heap size header to match the requested post-delete size so the
-@ realloc is a no-op, then restore the original header. The table global is
-@ 0x2009B250 on every supported OS build.
-.equ VAR_TABLE_GLOBAL, 0x2009B250
+@ The OS packs its heaps afterwards. EVOSETUP places the resident where that
+@ cannot move it (build_all.py, build_alloc_payload).
 persist_delete_var:
-    push    {r4-r8, lr}
-    mov     r7, r0
-    mov     r8, r1
-    bl      persist_handle_guard
-    mov     r0, r7
-    mov     r1, r8
-    movw    r4, #:lower16:VAR_TABLE_GLOBAL
-    movt    r4, #:upper16:VAR_TABLE_GLOBAL
-    ldr     r4, [r4]
-    ldr     r4, [r4]          @ variable table data (heap block data start)
-    ldr     r5, [r4, #-8]     @ original heap block size (words)
-    ldr     r6, [r4, #4]      @ table size field (bytes)
-    lsrs    r6, r6, #2
-    adds    r6, r6, #1        @ new block size words for size-4
-    str     r6, [r4, #-8]
     movs    r2, #1
-    bl      fw_call_var_delete
-    str     r5, [r4, #-8]     @ restore original heap block size
-    bl      persist_handle_guard
-    pop     {r4-r8, pc}
+    b.w     fw_call_var_delete
 
 @ Remove EVOSETUP, EVOA..EVOZ, and PY2RAM from RAM and the directory.
 persist_delete_ram_vars:
@@ -430,7 +365,6 @@ pdrv_mods_done:
     adr.w   r0, py2ram_tokens
     movs    r1, #0x11
     bl      persist_delete_var
-    bl      persist_handle_guard
     add     sp, sp, #16
     pop     {r3-r7, pc}
 
@@ -470,7 +404,6 @@ persist_uninstall:
     strb    r1, [r0]
 pu_restore_title:
     bl      persist_restore_stock_locale
-    bl      persist_handle_guard
     bl      backbuf_refresh
 pu_done:
     pop     {r4, pc}

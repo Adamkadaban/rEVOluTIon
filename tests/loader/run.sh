@@ -1,14 +1,25 @@
 #!/bin/sh
-# Build and run the resident loader tests in QEMU; prints the loader size.
+# Build the app loader and a test app, and run them together in QEMU.
 set -e
 cd "$(dirname "$0")/../.."
 T=$(mktemp -d "$PWD/tests/loader/build.XXXXXX"); trap 'rm -rf "$T"' EXIT
 F="-mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft"
-${AS_CC:-arm-none-eabi-gcc} $F -c tests/loader/layout.S -o "$T/layout.o"
-arm-none-eabi-gcc $F -O1 -g -Wall -ffreestanding -c tests/loader/test_loader.c -o "$T/test_loader.o"
-arm-none-eabi-gcc $F -nostartfiles --specs=nosys.specs -T tests/loader/link.ld "$T/test_loader.o" "$T/layout.o" -o "$T/t.elf"
-set -- $(arm-none-eabi-nm "$T/layout.o" | awk '$3=="dynamic_base"||$3=="dynamic_end"{print "0x"$1}' | sort)
-printf 'dynamic.S: %#x..%#x, %d of 1040 bytes\n' "$1" "$2" $(($2 - $1))
-[ $(($2 - $1)) -le 1040 ]
+python3 - "$T" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "evoker/tools")
+import build_all, build_app, evopack
+out = Path(sys.argv[1])
+build_all.CC = build_app.find_cc()
+build_all.BUILD = out
+(out / "launcher.ld").write_text(build_all.LAUNCHER_LD)
+size = build_all.build_app_loader(out / "app_loader.bin", (
+    "-DHEAP_STATE=0x38180000u", "-DVARIABLES=0x38180100u", "-DARCHIVE_BASE=0x38100000u", "-DARCHIVE_END=0x38180000u"))
+image = build_app.build_app("tests/loader/app.c", out / "app.bin")
+(out / "app.evapp").write_bytes(evopack.build_app_package(image, "LOADER TEST", ""))
+print(f"app loader: {size} of {evopack.APP_LOADER_MAX} bytes")
+PY
+arm-none-eabi-gcc $F -O1 -g -Wall -ffreestanding -Wa,-I"$T" -nostartfiles --specs=nosys.specs \
+    -T tests/loader/link.ld tests/loader/test_loader.c -o "$T/t.elf"
 timeout 60 qemu-system-arm -M mps2-an505 -display none -monitor none -serial none \
     -semihosting-config enable=on,target=native -kernel "$T/t.elf"

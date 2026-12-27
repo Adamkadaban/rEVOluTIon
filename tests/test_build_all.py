@@ -12,12 +12,18 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "evoker" / "tools"))
 
 import build_all  # noqa: E402
+import evimg  # noqa: E402
 import evopack  # noqa: E402
 
 
-def make_ev2i(image=bytes(64)):
-    return struct.pack("<4sHH6I", b"EV2I", 2, 32, len(image), 0, 0, 0,
-                       32 + len(image), 0) + image
+def make_image(text=bytes(range(64)), data=bytes(8), bss=16, relocs=(), flags=0):
+    """A minimal app image. `relocs` are offsets of RAM words that hold addresses."""
+    ram = bytearray(data)
+    for off in relocs:
+        struct.pack_into("<I", ram, off, evimg.TEXT_LINK)
+    header = evimg.HEADER.pack(evimg.MAGIC, evimg.VERSION, evimg.HEADER_SIZE, len(text), len(ram),
+                               bss, 0, 0x1000, 0, 0, len(relocs), flags)
+    return header + text + bytes(ram) + struct.pack(f"<{len(relocs)}I", *relocs)
 
 
 class SelectionTests(unittest.TestCase):
@@ -58,92 +64,62 @@ class ResolveToolTests(unittest.TestCase):
             self.assertEqual(build_all.resolve_tool(str(tool)), os.path.abspath(str(tool)))
 
 
-class ArchiveSelectionTests(unittest.TestCase):
-    def test_picks_five_largest_in_manifest_order(self):
-        sizes = {"a": 100, "b": 700, "c": 300, "d": 0x9000, "e": 500, "f": 600, "g": 200}
-        self.assertEqual(build_all.select_archive_apps(sizes), ["b", "c", "d", "e", "f"])
-
-    def test_keeps_one_app_resident(self):
-        self.assertEqual(build_all.select_archive_apps({"a": 100}), [])
-        self.assertEqual(build_all.select_archive_apps({"a": 100, "b": 200}), ["b"])
-
-    def test_size_limit(self):
-        limit = evopack.EV2I_MAX_SIZE
-        self.assertEqual(build_all.select_archive_apps({"a": 100, "b": limit}), ["b"])
-        self.assertEqual(build_all.select_archive_apps({"a": 100, "b": limit + 1}), ["a"])
-
-
 class BuildAppTests(unittest.TestCase):
     def build(self, output):
+        app = {"name": "demo", "title": "DEMO", "desc": ""}
         with tempfile.TemporaryDirectory() as td:
-            out = pathlib.Path(td) / "demo.bin"
-            out.write_bytes(make_ev2i(b"old!"))
+            root = pathlib.Path(td)
+            (root / "apps/demo").mkdir(parents=True)
+            (root / "apps/demo/demo.c").write_text("")
+            stale = root / "demo.bin"
+            stale.write_bytes(make_image())
 
             def fake_run(cmd, cwd=None):
-                self.assertEqual(cmd[1], str(build_all.TOOLS / "build_app.py"))
-                self.assertEqual(cmd[2:], [str((build_all.ROOT / "apps/demo/demo.c").resolve()),
-                                           str(out.resolve()), "--cc", "my-cc"])
+                self.assertFalse(stale.exists())
                 if output is not None:
-                    out.write_bytes(output)
+                    pathlib.Path(cmd[3]).write_bytes(output)
 
             with mock.patch.object(build_all, "run", fake_run), \
+                    mock.patch.object(build_all, "ROOT", root), \
+                    mock.patch.object(build_all, "BUILD", root), \
                     mock.patch.object(build_all, "CC", "my-cc"):
-                return build_all.build_app("apps/demo/demo.c", out)
+                return build_all.build_app(app)
 
-    def test_returns_ev2i(self):
-        self.assertEqual(self.build(make_ev2i()), make_ev2i())
+    def test_returns_package(self):
+        self.assertEqual(self.build(make_image())[84:], make_image())
 
-    def test_rejects_raw_malformed_and_missing_output(self):
-        for output in (b"raw code", make_ev2i()[:-1], None):
-            with self.subTest(output=output):
-                with self.assertRaises(SystemExit):
-                    self.build(output)
+    def test_rejects_malformed_and_missing_output(self):
+        for output in (b"raw code", make_image()[:-1], None):
+            with self.subTest(output=output), self.assertRaises(SystemExit):
+                self.build(output)
 
 
 class CoreLayoutTests(unittest.TestCase):
     def test_launcher_limit(self):
         with self.assertRaisesRegex(SystemExit, "launcher size"):
-            build_all.build_core(0xD31)
-
-    def test_rejects_stale_dynamic_offset(self):
-        with tempfile.TemporaryDirectory() as td:
-            source = pathlib.Path(td) / "dynamic.S"
-            with mock.patch.object(build_all, "RUNTIME", pathlib.Path(td)):
-                source.write_text(".equ DYNAMIC_OFF, 0x1E30\n")
-                build_all.check_sdk_offsets()
-                source.write_text(".equ DYNAMIC_OFF, 0x2000\n")
-                with self.assertRaisesRegex(SystemExit, "DYNAMIC_OFF"):
-                    build_all.check_sdk_offsets()
+            build_all.build_core(evopack.LAUNCHER_MAX + 1)
 
 
 class WritePackageTests(unittest.TestCase):
-    def test_manifest_describes_ev2i_apps(self):
-        images = {"one": make_ev2i(bytes(64)), "two": make_ev2i(bytes(0x4000))}
+    def test_manifest_describes_apps(self):
         alloc = bytearray(0x120)
-        alloc[0x84:0x8C] = bytes.fromhex("47f28021c0f20001")
+        alloc[0x84:0x8C] = struct.pack("<HHHH", *evopack._encode_movw(1, evopack.APPS_START),
+                                       *evopack._encode_movt(1, 0))
+        apps = {name: evopack.build_app_package(make_image(bytes(size)), name, "")
+                for name, size in (("one", 64), ("two", 0x4000))}
+        selected = [{"name": name, "title": name, "desc": ""} for name in apps]
         with tempfile.TemporaryDirectory() as td:
-            root = pathlib.Path(td) / "root"
-            selected = []
-            for name in images:
-                src = root / "apps" / name / f"{name}.c"
-                src.parent.mkdir(parents=True)
-                src.write_text("")
-                selected.append({"name": name, "title": name.upper(), "desc": ""})
-            (root / "api").mkdir()
-            spacing = (REPO / "api/font_ce_spacing.bin").read_bytes()
-            (root / "api/font_ce_spacing.bin").write_bytes(spacing)
             out = pathlib.Path(td) / "package"
-            with mock.patch.object(build_all, "ROOT", root), \
-                    mock.patch.object(build_all, "build_app",
-                                      lambda src, _out: images[pathlib.Path(src).stem]), \
+            (out / "apps").mkdir(parents=True)
+            (out / "apps/gone.evapp").write_bytes(b"old")
+            with mock.patch.object(build_all, "build_app", lambda app: apps[app["name"]]), \
                     mock.patch("builtins.print"):
                 package = build_all.write_package(
-                    out, selected, bytes(evopack.APPS_START), bytes(alloc), 0)
+                    out, selected, bytes(evopack.APPS_START), bytes(alloc), 0, apps["one"])
             self.assertEqual({a["id"]: a["size"] for a in package["apps"]},
-                             {name: len(data) for name, data in images.items()})
-            self.assertEqual(package["archive_apps"], ["two"])
-            for name, data in images.items():
-                self.assertEqual((out / f"apps/{name}.bin").read_bytes(), data)
+                             {name: len(data) for name, data in apps.items()})
+            self.assertEqual(sorted(p.name for p in (out / "apps").iterdir()),
+                             ["doom.evapp", "one.evapp", "two.evapp"])
 
 
 if __name__ == "__main__":

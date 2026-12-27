@@ -1,29 +1,19 @@
 /* Evo implementation of the CE keypadc scan API. */
 #include <keypadc.h>
+#include "../evo_keys.h"
 #include <evo_runtime.h>
 
 volatile uint8_t kb_Config;
 static volatile uint8_t rows[8];
 
-/* Evo matrix group g bit b is raw scancode 1 + 8*(7-g) + b (see key_down.S). */
-static uint8_t scan_code(unsigned group, unsigned bit)
-{
-    return (uint8_t)(1u + 8u * (7u - group) + bit);
-}
+static EvoKeys keys;
 
+/* Evo matrix group g bit b is raw scancode 1 + 8*(7-g) + b (see key_down.S). */
 void kb_Scan(void)
 {
-    AppAPI *api = evo_api();
-    int v5 = api->api_version >= 5u && api->key_down;
-
-    for (unsigned g = 1; g < 8; g++) {
-        unsigned v = 0;
-        for (unsigned b = 0; b < 8; b++) {
-            if (v5 && api->key_down(scan_code(g, b)))
-                v |= 1u << b;
-        }
-        rows[g] = (uint8_t)v;
-    }
+    evo_keys_scan(evo_api(), &keys);
+    for (unsigned g = 1; g < 8; g++)
+        rows[g] = (uint8_t)(keys.now[(7 - g) >> 2] >> (8 * ((7 - g) & 3)));
 }
 
 kb_key_t kb_ScanGroup(uint8_t row)

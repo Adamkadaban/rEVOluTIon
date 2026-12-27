@@ -24,8 +24,8 @@ def main():
         return 1
     name, title, desc = sys.argv[1], sys.argv[2], sys.argv[3]
     icon = sys.argv[4] if len(sys.argv) > 4 else "00ff81818181ff00"
-    if not re.fullmatch(r'[a-z][a-z0-9_]{0,15}', name):
-        print('name must be lowercase letters/digits/underscore, starting with a letter (max 16)')
+    if not re.fullmatch(r'[a-z][a-z0-9]{0,7}', name):
+        print('name must be lowercase letters and digits, starting with a letter (max 8)')
         return 1
     if name in {'launcher', 'resident', 'resident_core', 'stub', 'alloc_payload'}:
         print(f'{name!r} is reserved for build outputs')
@@ -47,8 +47,8 @@ def main():
     if any(a['name'] == name for a in manifest):
         print(f'app {name!r} already exists in apps/apps.json')
         return 1
-    if len(manifest) >= 16:
-        print('maximum of 16 apps reached')
+    if len(manifest) >= 32:
+        print('maximum of 32 apps reached')
         return 1
     src_path = ROOT / 'apps' / name / f'{name}.c'
     if src_path.exists():

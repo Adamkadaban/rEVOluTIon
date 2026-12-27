@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include "evo_api.h"
 #include "evo_lib.h"
+#include "evo_keys.h"
 
 /* Apps built from one source file do not link the SDK libc. Unused functions
  * are dropped by --gc-sections. */
@@ -230,31 +231,11 @@ static float jogging_phase(void)
     return (float)(frame_ms % 1256637u) * JOGGING_SPEED;
 }
 
-static const uint8_t game_keys[] = { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_2ND, K_CLEAR };
-static uint8_t keys_down;               /* one bit per entry of game_keys */
+static EvoKeys keys;
 
 /* Sample the keys once per frame. */
-static void scan_keys(void)
-{
-    bool v5 = api->api_version >= 5u;
-    u16 event = api->poll_key();
-
-    keys_down = 0;
-    for (unsigned i = 0; i < sizeof game_keys; i++)
-        if (v5 ? evo_key_down(api, game_keys[i]) != 0 : event == game_keys[i])
-            keys_down |= (uint8_t)(1u << i);
-
-    /* Held keys are read directly, but presses still queue up as events.
-     * Discard them so that holding a key cannot fill the queue. */
-    for (int i = 0; v5 && event && i < 8; i++) event = api->poll_key();
-}
-
-static bool key_held(uint8_t key)
-{
-    for (unsigned i = 0; i < sizeof game_keys; i++)
-        if (game_keys[i] == key) return keys_down >> i & 1;
-    return false;
-}
+static void scan_keys(void) { evo_keys_scan(api, &keys); }
+static bool key_held(uint8_t key) { return evo_key_held(&keys, key); }
 
 /* Wait out the frame, then work out how much game time it covers. */
 static void next_frame(void)
@@ -920,7 +901,7 @@ static void loop_intro(void)
 
     while (!exit_scene) {
         scan_keys();
-        if (key_held(K_CLEAR)) quit();
+        if (key_held(K_CLEAR) || keys.quit) quit();
         else if (key_held(K_2ND)) jump_to(GAME_PLAY);
         else api->delay_ms(10);
     }
@@ -949,7 +930,7 @@ static void loop_game_play(void)
     do {
         next_frame();
         scan_keys();
-        if (key_held(K_CLEAR)) {
+        if (key_held(K_CLEAR) || keys.quit) {
             quit();
             break;
         }
@@ -1055,10 +1036,6 @@ static void run_game(AppAPI *table)
     quit_game = false;
 
     while (!quit_game) run_scene();
-
-    /* Do not leave the CLEAR press for the launcher to act on. */
-    for (int i = 0; i < 100 && evo_key_down(api, K_CLEAR); i++) api->delay_ms(10);
-    for (int i = 0; i < 16 && api->poll_key(); i++) { }
 }
 
 EVO_ENTRY {

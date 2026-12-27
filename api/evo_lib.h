@@ -63,6 +63,25 @@ static inline void fb_pixel(AppAPI *api, int x, int y, u16 c) {
         api->fb[y * 320 + x] = c;
 }
 
+/* Draw 8-bit pixels through a palette of 256 RGB565 colors. The rectangle must be
+ * on the screen. Fastest with x, w, src and stride in multiples of 4. */
+static inline void fb_blit8(AppAPI *api, int x, int y, int w, int h,
+                            const u8 *src, int stride, const u16 *palette) {
+    typedef u32 __attribute__((may_alias)) word;
+    volatile u16 *out = api->fb + y * 320 + x;
+    int fast = !(((u32)(unsigned long)out | (u32)(unsigned long)src | (u32)stride) & 3);
+    for (; h > 0; h--, out += 320, src += stride) {
+        int i = 0;
+        for (; fast && i + 4 <= w; i += 4) {
+            u32 p = *(const word *)(src + i);
+            volatile word *o = (volatile word *)(out + i);
+            o[0] = palette[p & 255] | (u32)palette[p >> 8 & 255] << 16;
+            o[1] = palette[p >> 16 & 255] | (u32)palette[p >> 24] << 16;
+        }
+        for (; i < w; i++) out[i] = palette[src[i]];
+    }
+}
+
 static inline void fb_fill(AppAPI *api, int x, int y, int w, int h, u16 c) {
     if (w <= 0 || h <= 0 || x >= 320 || y >= 240) return;
     if (x < 0) { w += x; x = 0; }

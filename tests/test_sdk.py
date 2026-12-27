@@ -21,7 +21,7 @@ def run_project(project, env_overrides=None):
                    cwd=project, env=env, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     data = (project / "bin" / "testapp.bin").read_bytes()
-    evimg.validate_ev2i(data)
+    evimg.validate(data)
     return data
 
 
@@ -36,7 +36,7 @@ class ProjectBuildTests(unittest.TestCase):
             run_project(project, {"USE_LIBC": "auto"})
 
     def test_ordinary_cpp_main_builds(self):
-        compilers = [c for c in ("arm-none-eabi-gcc", "clang") if shutil.which(c)]
+        compilers = [c for c in ("arm-none-eabi-gcc", "arm-linux-gnueabihf-gcc") if shutil.which(c)]
         if not compilers:
             self.skipTest("no ARM C/C++ compiler")
         for compiler in compilers:
@@ -49,7 +49,7 @@ class ProjectBuildTests(unittest.TestCase):
                     run_project(project, {"USE_LIBC": "auto", "CC": compiler})
 
     def test_build_app_links_compiler_runtime(self):
-        compilers = [c for c in ("arm-none-eabi-gcc", "clang") if shutil.which(c)]
+        compilers = [c for c in ("arm-none-eabi-gcc", "arm-linux-gnueabihf-gcc") if shutil.which(c)]
         if not compilers:
             self.skipTest("no ARM C compiler")
         source_text = (
@@ -70,7 +70,7 @@ class ProjectBuildTests(unittest.TestCase):
                     out = pathlib.Path(td) / "app.bin"
                     src.write_text(source_text)
                     data = build_app.build_app(src, out, cc=compiler)
-                    evimg.validate_ev2i(data)
+                    evimg.validate(data)
 
 
     def test_libc_headers_compile_and_formats_are_typed(self):

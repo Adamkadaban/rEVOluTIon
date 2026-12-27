@@ -48,7 +48,7 @@ jobs:
               "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
               "installer", "evoker", "api", "apps", "examples", "jailbreak",
           ]
-          skip_parts = {".git", "build", "__pycache__"}
+          skip_parts = {".git", "build", "bin", "__pycache__"}
           with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
               for item in include:
                   path = root / item

@@ -11,3 +11,5 @@ examples/*/build/
 examples/*/bin/
 tests/libc/__pycache__/
 /build/
+apps/doom/build/
+apps/doom/bin/

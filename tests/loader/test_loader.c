@@ -1,216 +1,313 @@
-/* On-target tests for evoker/sdk/dynamic.S (QEMU mps2-an505, Cortex-M33). */
+/* On-target tests for evoker/sdk/app_loader.c (QEMU mps2-an505, Cortex-M33).
+ * The real loader runs against an archive and a heap laid out like the OS's. */
 #include <stdint.h>
 #include <string.h>
-typedef uint32_t u32; typedef uint8_t u8;
+#include "../../api/evo_api.h"
 
-extern u8 start[], app_image[], app_image_end[], raw_app[], raw_app_end[];
-extern u8 app_fix_a[], app_fix_b[], app_fix_c[];
-extern void dynamic_scan(void), dynamic_run_slot(void), run_ev2i(void);
-extern u32 guarded_call(void (*fn)(void), u32 a, u32 b);
-extern u8 stub_scratch[];
-extern u32 stub_alloc_count;
+#define RESIDENT 0x10100000u
+#define ARCHIVE  0x38100000u            /* -DARCHIVE_BASE and -DARCHIVE_END in run.sh */
+#define ARCHIVE_SIZE 0x80000u
+#define HEAP     ((volatile u32 *)0x38180000u)
+#define ARENA    0x38188000u
+#define ARENA_SIZE 0x10000u
+#define W(off)   (*(volatile u32 *)(RESIDENT + (off)))
+#define API      ((AppAPI *)(RESIDENT + 0xF00))
+#define CATALOG(i) ((const u8 *)(RESIDENT + 0x2580 + 72 * (i)))
+#define CLOBBERED 0xBADC0DE5u
 
-#define SCR 0x1F000u
-#define BASE_OFF 0x3000u
-#define TOTAL (BASE_OFF + SCR)
-#define SCRATCH (start + BASE_OFF)
-#define W(off) (*(volatile u32 *)(start + (off)))
-#define FAIL_REGS 0xBADC0DE5u
+extern const u8 app_file[], app_file_end[];
+__asm__(".section .rodata\n.balign 4\n.global app_file, app_file_end\n"
+        "app_file: .incbin \"app.evapp\"\napp_file_end:\n"
+        ".section .resident, \"awx\"\nresident: .space 0x7280\n"
+        ".incbin \"app_loader.bin\"\n.previous\n");
 
-static struct { u32 a[4], sp, r9, data, self, bss, bss_or, cb; } probe;
-static u8 pkg[0x20100] __attribute__((aligned(8)));
-static u8 desc_info[48];
-static u8 *slot_pkg[16];
-static u32 slot_len[16], fails, checks, nested, shift;
+typedef struct { u32 text, ram, stack, low, high, bad; int (*hook)(int); } Report;
+static Report report;
+static u32 fails, checks, events, allocs, archive_low, collected;
+static const char *shown, *presented;
 
-static int semi(int op, const void *arg) {
-    register int r0 __asm__("r0") = op; register const void *r1 __asm__("r1") = arg;
-    __asm__ volatile("bkpt 0xab" : "+r"(r0) : "r"(r1) : "memory", "cc"); return r0;
+static int semi(int op, const void *arg)
+{
+    register int r0 __asm__("r0") = op;
+    register const void *r1 __asm__("r1") = arg;
+    __asm__ volatile("bkpt 0xab" : "+r"(r0) : "r"(r1) : "memory", "cc");
+    return r0;
 }
 static void quit(int bad) { u32 a[2] = {0x20026, (u32)bad}; semi(0x20, a); for (;;) ; }
-static void check(int ok, const char *name) {
+static void check(int ok, const char *name)
+{
     checks++;
     if (!ok) { fails++; semi(4, "FAIL "); semi(4, name); semi(4, "\n"); }
 }
 
-/* Firmware stubs. The info block mirrors +0x14 total, +0x1C inner, +0x24 base. */
-u32 stub_lookup(u32 cls, const uint16_t *key, u32 n) {
-    if (cls != 0x11 || n != 8 || key[0] != 0xE804 || key[1] != 0xE815 || key[2] != 0xE80F || key[4])
-        return 0;
-    u32 s = key[3] - 0xE800u;
-    return s < 16 && slot_pkg[s] ? s + 1 : 0;
-}
-void stub_desc(u32 h, u8 *info) {
-    memset(desc_info, 0, sizeof desc_info);
-    *(u32 *)(desc_info + 0x14) = slot_len[h - 1] + 16;
-    *(u32 *)(desc_info + 0x1C) = 16;
-    *(u32 *)(desc_info + 0x24) = (u32)slot_pkg[h - 1] - 16;
-    memcpy(info, desc_info, sizeof desc_info);
-}
+/* guarded(fn, a, b, c): call with known r4-r11 and check that they survive. */
+u32 guarded(u32 fn, u32 a, u32 b, u32 c);
+__asm__(".text\n.thumb_func\n.global guarded\nguarded:\n push {r3-r11, lr}\n mov r12, r0\n"
+        " mov r0, r1\n mov r1, r2\n mov r2, r3\n"
+        " .irp n,4,5,6,7,8,9,10,11\n mov r\\n, #(0x50 + \\n)\n .endr\n orr r12, #1\n blx r12\n"
+        " .irp n,4,5,6,7,8,9,10,11\n cmp r\\n, #(0x50 + \\n)\n bne 1f\n .endr\n pop {r3-r11, pc}\n"
+        "1: ldr r0, =0xBADC0DE5\n pop {r3-r11, pc}\n .ltorg\n");
+static u32 loader(u32 entry, u32 a, u32 b, u32 c) { return guarded(RESIDENT + 0x7280 + 4 * entry, a, b, c); }
 
-static void put(u8 *p, u32 v) { memcpy(p, &v, 4); }
-static u32 make(u8 *p, u32 size, u32 bss, const u32 *fix, u32 n) {
-    memset(p, 0xA5, 32 + size);
-    memcpy(p, "EV2I", 4); put(p + 4, 0x00200002); put(p + 8, size); put(p + 12, 4);
-    put(p + 16, bss); put(p + 20, n); put(p + 24, 32 + size); put(p + 28, 0);
-    memcpy(p + 32, app_image, app_image_end - app_image);
-    memcpy(p + 32 + size, fix, n * 4);
-    return 32 + size + n * 4;
+/* Archive records, as the OS writes them: data, then this. */
+typedef struct { u32 magic, status, unused, class, length, inner, name_bytes; u16 name[8]; } Record;
+static void token(u16 *out, const char *name)
+{
+    for (; *name; name++) *out++ = *name <= '9' ? 0xE401 + *name - '0' : 0xE800 + *name - 'A';
+    *out = 0;
 }
-static u32 std(u8 *p, u32 size, u32 bss) {
-    u32 f[3] = {(u32)app_fix_a, (u32)app_fix_b, (u32)app_fix_c};
-    return make(p, size, bss, f, 3);
+static u8 *add(const char *name, const void *data, u32 size)
+{
+    Record *r = (Record *)archive_low - 1;
+    memset(r, 0, sizeof *r);
+    r->magic = 0x23455432; r->status = 0xFF; r->class = 0x11; r->inner = 8;
+    r->length = size + 8; r->name_bytes = 2 * strlen(name);
+    u16 key[9]; token(key, name); memcpy(r->name, key, r->name_bytes);
+    archive_low = ((u32)r - r->length) & ~3u;
+    if (data) memcpy((u8 *)archive_low + 8, data, size);
+    return (u8 *)archive_low + 8;
 }
-static void header(u8 *p, u32 ver, u32 len) {
-    memcpy(p, "EVAP", 4); put(p + 4, ver); put(p + 8, len);
-    for (int i = 0; i < 72; i++) p[12 + i] = i + 1;
-}
-static void reset_state(void) {
-    memset(start + 0xF00, 0, 0x100);
-    memset(start + 0x2F00, 0xCC, 0x100);          /* guard below scratch */
-    memset(SCRATCH, 0xCC, SCR + 0x100);           /* and above */
-    memset(&probe, 0, sizeof probe);
-    W(0xF00) = (u32)&probe;
-    W(0x2500 + 40) = TOTAL;
-    W(0x2500 + 8) = 0;
-}
-static int all(const u8 *p, u32 n, u8 v) { while (n--) if (*p++ != v) return 0; return 1; }
-static int idle(void) { return !W(0xFF4) && !W(0xFF8); }
-static int guards(void) { return all(start + 0x2F00, 0x100, 0xCC) && all(SCRATCH + SCR, 0x100, 0xCC); }
-static int launched(u32 r, u32 bss) {
-    u32 b = (u32)SCRATCH;
-    return r == 0x1234 && probe.a[0] == (u32)start + 0xF00 && probe.a[1] == b &&
-        probe.a[2] == b + 0x10000 + bss && probe.a[3] == b + SCR &&
-        probe.r9 == 0x59 && probe.data == b + (u32)app_fix_c && probe.self == probe.data &&
-        probe.bss == b + 0x10000 && !probe.bss_or && idle() && guards();
-}
-static u32 run(u8 *p, u32 n) { return guarded_call(run_ev2i, (u32)p, n); }
-
-static void reject(const char *name, u32 off, u32 val) {
-    u32 n = std(pkg, 0x100, 64);
-    put(pkg + off, val);
-    reset_state();
-    check(run(pkg, n) == 0 && idle() && !probe.a[0] && all(SCRATCH, SCR, 0xCC), name);
-}
-
-static u8 *nest_pkg; static u32 nest_len, r_ev, r_slot;
-static void nest(void) {
-    if (nested++) return;
-    r_ev = guarded_call(run_ev2i, (u32)nest_pkg, nest_len);
-    r_slot = guarded_call(dynamic_run_slot, 3, 0) | guarded_call(dynamic_run_slot, 1, 0);
-}
-
-int main(void) {
-    u32 n, r;
-    /* EV2I direct launches: small, maximal, unaligned source, bss 0. */
-    n = std(pkg, 0x100, 64); reset_state(); r = run(pkg, n);
-    check(launched(r, 64), "small");
-    check(all(SCRATCH + 0x10040, 0xEFC0, 0xCC), "only bss_size zeroed");
-    check(((probe.sp + 40) & 7) == 0, "stack aligned at entry");
-    check(run(pkg, n + 100) == 0x1234, "larger bound ok");
-    n = std(pkg, 0x10000, 0xF000); reset_state(); r = run(pkg, n);
-    check(launched(r, 0xF000), "max image and bss");
-    check(SCRATCH[0xFFFF] == 0xA5, "last image byte");
-    n = std(pkg, 0x100, 0); reset_state(); r = run(pkg, n);
-    check(launched(r, 0), "bss 0");
-    for (shift = 1; shift < 4; shift++) {
-        n = std(pkg + shift, 0x100, 64); reset_state(); r = run(pkg + shift, n);
-        check(launched(r, 64), "unaligned container");
+static Record *find(const u16 *key, u32 bytes)
+{
+    for (u32 end = ARCHIVE + ARCHIVE_SIZE; end > archive_low;) {
+        Record *r = (Record *)end - 1;
+        if (r->status == 0xFF && r->name_bytes == bytes && !memcmp(r->name, key, bytes)) return r;
+        end = ((u32)r - r->length) & ~3u;
     }
-    /* Maximum fixup table: every word relocated. Entry is `bx lr` pre-biased. */
-    n = make(pkg, 0x10000, 0, 0, 0);
-    memset(pkg + 32, 0, 0x10000);
-    for (u32 i = 0; i < 0x4000; i++) put(pkg + 32 + 0x10000 + i * 4, i * 4);
-    put(pkg + 20, 0x4000); put(pkg + 32 + 4, 0xBF004770u - (u32)SCRATCH);
-    reset_state(); r = run(pkg, 0x20020);
-    int ok = 1; for (u32 i = 0; i < 0x4000; i++) if (i != 1 && ((u32 *)SCRATCH)[i] != (u32)SCRATCH) ok = 0;
-    check(ok && r == (u32)start + 0xF00 && idle() && guards(), "0x20020-byte container");
-    reset_state(); check(run(pkg, 0x2001F) == 0 && all(SCRATCH, SCR, 0xCC), "max table truncated");
-    put(pkg + 20, 0x4001); check(run(pkg, 0x20100) == 0, "too many fixups");
+    return 0;
+}
+static u32 live(const char *name) { u16 key[9]; token(key, name); return find(key, 2 * strlen(name)) != 0; }
 
-    /* Header rejects. */
-    reject("magic", 0, 0x50415645); reject("version", 4, 0x00200001);
-    reject("header_size", 4, 0x00240002); reject("flags", 28, 1);
-    reject("image 0", 8, 0); reject("image unaligned", 8, 0xFE);
-    reject("image big", 8, 0x10004); reject("image huge", 8, 0xFFFFFFFC);
-    reject("entry odd", 12, 5); reject("entry end", 12, 0x100); reject("entry huge", 12, 0xFFFFFFFE);
-    reject("bss unaligned", 16, 4); reject("bss big", 16, 0xF008); reject("bss huge", 16, 0xFFFFFFF8);
-    reject("fixups past bound", 20, 4); reject("fixup count huge", 20, 0x40000000);
-    reject("fixup count max", 20, 0xFFFFFFFF);
-    reject("fixup_offset low", 24, 0x20); reject("fixup_offset high", 24, 0x124);
-    reject("fixup_offset huge", 24, 0xFFFFFFFC);
-    /* Fixup table rejects; the bad entry is last, so nothing may be written. */
-    reject("fixup unaligned", 0x120 + 8, (u32)app_fix_c + 2);
-    reject("fixup duplicate", 0x120 + 8, (u32)app_fix_b);
-    reject("fixup descending", 0x120 + 8, 0);
-    reject("fixup at end", 0x120 + 8, 0x100); reject("fixup huge", 0x120 + 8, 0xFFFFFFFC);
-    n = std(pkg, 0x100, 0);
-    for (u32 i = 0; i < n; i++) { reset_state(); if (run(pkg, i)) { check(0, "truncated"); break; } }
-    check(1, "truncation sweep");
-    reset_state(); W(0x2528) = SCR; check(run(pkg, n) == 0 && idle(), "no scratch");
-    reset_state(); W(0xFF8) = 1;
-    check(run(pkg, n) == 0 && W(0xFF8) == 1, "busy keeps owner's flag");
+/* Firmware calls. */
+static u32 fw_alloc(u32 type, u32 size)
+{
+    allocs++;
+    if (type != 1 || size > ARENA_SIZE) return 0;
+    memset((void *)ARENA, 0xCC, ARENA_SIZE);
+    return 0x77;
+}
+static u32 fw_resolve(u32 h) { return h == 0x77 ? ARENA + 4 : 0; }
+static void fw_free(u32 h) { if (h == 0x77) allocs--; }
+static u32 fw_lookup(u32 class, const u16 *key, u32 bytes) { return class == 0x11 ? (u32)find(key, bytes) : 0; }
+static void fw_describe(const Record *r, u32 *info)
+{
+    info[5] = r->length; info[7] = r->inner; info[9] = ((u32)r - r->length) & ~3u;
+}
+static void fw_retire(u32 class, const u16 *key, u32 bytes, u32 collect)
+{
+    Record *r = find(key, bytes);
+    if (class == 0x11 && r) r->status = 0;
+    if (collect) { collected++; if (!presented) collected = 99; }
+}
+static void fw_create(u32 class, const u16 *key, u32 bytes, u32 size, u32 inner, u32 gc, void *info)
+{
+    char name[9]; (void)info;
+    for (u32 i = 0; i < bytes / 2; i++) name[i] = key[i] < 0xE800 ? '0' + key[i] - 0xE401 : 'A' + key[i] - 0xE800;
+    name[bytes / 2] = 0;
+    if (class == 0x11 && inner == 8 && !gc) memset(add(name, 0, size), 0xFF, size);
+}
+static void fw_write(u32 class, const u16 *key, u32 bytes, u32 offset, const void *data, u32 size)
+{
+    Record *r = find(key, bytes); (void)class;
+    memcpy((u8 *)(((u32)r - r->length) & ~3u) + offset, data, size);
+}
 
-    /* Core-only resident (header total < scratch) lazily allocates scratch. */
-    reset_state(); W(0x2528) = 0x3000; W(0xF84) = 0; W(0xF88) = 0;
-    stub_alloc_count = 0;
-    n = std(pkg, 0x100, 64); r = run(pkg, n);
-    check(r == 0x1234 && probe.a[1] == (u32)stub_scratch &&
-          W(0xF84) == (u32)stub_scratch && W(0xF88) == (u32)stub_scratch &&
-          stub_alloc_count == 1 && idle() && guards(), "lazy scratch alloc");
-    memset(&probe, 0, sizeof probe);
-    r = run(pkg, n);
-    check(r == 0x1234 && probe.a[1] == (u32)stub_scratch &&
-          stub_alloc_count == 1, "lazy scratch cached");
-
-    /* Archive scan: slots 1 raw, 2 max raw, 3 EV2I, the rest invalid. */
-    static u8 a[0x200] __attribute__((aligned(4))), e[0x300] __attribute__((aligned(4))), b[4][0x100];
-    u32 rn = raw_app_end - raw_app;
-    memcpy(a + 84, raw_app, rn); header(a, 1, rn); slot_pkg[1] = a; slot_len[1] = 84 + rn;
-    memcpy(pkg + 84, raw_app, rn); header(pkg, 1, 0x10000); slot_pkg[2] = pkg; slot_len[2] = 84 + 0x10000;
-    n = std(e + 84 + 1, 0x100, 64); header(e + 1, 2, n); slot_pkg[3] = e + 1; slot_len[3] = 84 + n;
-    header(b[0], 3, 16); slot_pkg[4] = b[0]; slot_len[4] = 100;
-    header(b[1], 1, 17); slot_pkg[5] = b[1]; slot_len[5] = 100;
-    header(b[2], 1, 0); slot_pkg[6] = b[2]; slot_len[6] = 100;
-    header(b[3], 2, 0xFFFFFFF0); slot_pkg[7] = b[3]; slot_len[7] = 100;
-    slot_pkg[8] = b[0]; slot_len[8] = 84; slot_pkg[9] = b[0]; slot_len[9] = 10;
-    reset_state(); W(0x2508) = 2; W(0xFF8) = 1;
-    guarded_call(dynamic_scan, 0, 0);
-    check(W(0xFF0) == 3 && W(0xF30) == 5 && idle(), "scan counts");
-    u8 *c = start + 0x2580 + 2 * 72;
-    ok = 1; for (int k = 0; k < 3; k++) for (int i = 0; i < 72; i++)
-        if (c[k * 72 + i] != (i == 65 ? k + 1 : i + 1)) ok = 0;
-    check(ok, "catalog copies");
-    W(0x2508) = 31; guarded_call(dynamic_scan, 0, 0); check(W(0xFF0) == 1, "catalog capacity");
-    W(0x2508) = 32; guarded_call(dynamic_scan, 0, 0); check(W(0xFF0) == 0, "catalog full");
-
-    /* Archive launches. */
-    reset_state(); r = guarded_call(dynamic_run_slot, 1, 0);
-    check(r == 0x4321 && probe.a[1] == (u32)SCRATCH && idle() && guards(), "v1 raw");
-    reset_state(); r = guarded_call(dynamic_run_slot, 2, 0);
-    check(r == 0x4321 && idle() && guards() && all(SCRATCH + 0x10000, 0xF000, 0xCC), "v1 max raw");
-    check(!memcmp(SCRATCH, pkg + 84, 0x10000), "v1 full copy");
-    header(pkg, 1, 0x10001); slot_len[2] = 84 + 0x10001; reset_state();
-    check(guarded_call(dynamic_run_slot, 2, 0) == 0 && idle(), "v1 too large");
-    reset_state(); r = guarded_call(dynamic_run_slot, 3, 0);
-    check(launched(r, 64), "v2 archive");
-    for (u32 s = 4; s < 11; s++) {
-        reset_state(); check(guarded_call(dynamic_run_slot, s, 0) == 0 && idle(), "bad slot");
+/* The OS's list of variables in RAM: handles of entries with a name each. */
+#define VARIABLES (*(u32 **)0x38180100u)
+static u32 list_words[36] = {0, 4 * 35, 32, 0x140}, *list_data = list_words, entries[32][11], entry_at[32], deleted;
+static void list_add(const char *name, int class, int archived)
+{
+    u32 n = list_words[0];
+    memset(entries[n], 0, sizeof entries[n]);
+    u8 *e = (u8 *)entries[n];
+    e[0] = e[1] = class; e[4] = archived; e[9] = strlen(name);
+    token((u16 *)(entries[n] + 6), name);
+    entry_at[n] = (u32)e; list_words[3 + n] = (u32)&entry_at[n]; list_words[0]++;
+}
+static int listed(const char *name)
+{
+    u16 key[9]; token(key, name);
+    for (u32 i = 0; i < list_words[0]; i++) {
+        const u8 *e = *(const u8 **)list_words[3 + i];
+        if (e[9] == strlen(name) && !memcmp(e + 24, key, 2 * e[9])) return 1;
     }
-    n = std(pkg + 84, 0x10000, 0xF000); header(pkg, 2, n); slot_len[2] = 84 + n; reset_state();
-    check(launched(guarded_call(dynamic_run_slot, 2, 0), 0xF000), "v2 archive max image");
-    put(pkg + 84 + 28, 1); reset_state();
-    check(guarded_call(dynamic_run_slot, 2, 0) == 0 && idle(), "v2 malformed clears state");
-    header(pkg, 2, 0x20021); slot_len[2] = 84 + 0x20021; reset_state();
-    check(guarded_call(dynamic_run_slot, 2, 0) == 0 && idle(), "v2 too large");
-
-    /* Nesting from an EV2I built-in, a v2 archive app and a v1 archive app. */
-    nest_pkg = e + 85; nest_len = slot_len[3] - 84;
-    for (int k = 0; k < 3; k++) {
-        reset_state(); probe.cb = (u32)nest; r_ev = r_slot = 99; nested = 0;
-        r = k == 0 ? run(nest_pkg, nest_len) : guarded_call(dynamic_run_slot, k == 1 ? 3 : 1, 0);
-        check(r == (k == 2 ? 0x4321 : 0x1234) && nested == 1 && !r_ev && !r_slot && idle(), "nested rejected");
+    return 0;
+}
+/* Like the OS: does nothing for an entry whose file is gone. */
+static void fw_var_delete(const u16 *key, u32 class, u32 flag)
+{
+    u32 bytes = 0;
+    while (key[bytes / 2]) bytes += 2;
+    Record *r = find(key, bytes);
+    if (!r) return;
+    for (u32 i = 0; i < list_words[0]; i++) {
+        const u8 *e = *(const u8 **)list_words[3 + i];
+        if (e[0] != class || memcmp(e + 24, key, 2 * e[9]) || key[e[9]]) continue;
+        for (; i < list_words[0] - 1; i++) list_words[3 + i] = list_words[4 + i];
+        list_words[0]--; deleted += flag; r->status = 0;
+        return;
     }
+}
+
+/* The AppAPI calls that the loader makes. */
+static void api_clear(u16 color) { (void)color; events = events * 10 + 2; }
+static void api_text(int x, int y, const char *s, u16 color, int scale)
+{
+    (void)x; (void)color; (void)scale;
+    if (y == 104) shown = s;
+}
+
+static void api_present(void) { presented = shown; }
+static u16 api_key(void) { return 0; }
+static u16 api_wait(void) { return K_ENTER; }
+static int api_down(u16 key) { (void)key; return 0; }
+static void api_delay(u32 ms) { (void)ms; }
+static void release(void) { events = events * 10 + 1; }
+static void restore(void) { events = events * 10 + 4; }
+static u32 run(u32 index)
+{
+    events = 0; shown = presented = 0; memset(&report, 0, offsetof(Report, hook));
+    return loader(1, index, (u32)release, (u32)restore);
+}
+
+static u8 copy[0x4000] __attribute__((aligned(4)));
+static u32 app_size;
+static void put(u32 off, u32 value) { memcpy(copy + off, &value, 4); }
+static void reset_archive(void) { memset((void *)ARCHIVE, 0xFF, ARCHIVE_SIZE); archive_low = ARCHIVE + ARCHIVE_SIZE; }
+static void only(const char *name, u32 size) { reset_archive(); add(name, copy, size); loader(0, 0, 0, 0); }
+static void fresh(void) { memcpy(copy, app_file, app_size); }
+static void rejects(const char *what, u32 off, u32 value)
+{
+    fresh(); put(84 + off, value); only("BAD", app_size);
+    check(run(0) == 0 && shown && !report.text && !allocs, what);
+}
+
+static u32 nested_result, stack_floor;
+static int nest(int x) { nested_result = run(0); return x; }
+static int save_file(int x) { (void)x; return (int)loader(3, (u32)"SAVE1", (u32)"abcdef", 6); }
+static int big_file(int x) { return x + (int)loader(3, (u32)"HUGE1", ARCHIVE, 0x58000); }
+static int delete_files(int x)
+{
+    loader(4, (u32)"OLD1", 0, 0); loader(4, (u32)"OLD2", 0, 0);
+    return x + (int)deleted;            /* nothing may move while the app runs */
+}
+static int smash(int x) { *(u32 *)report.high = 0; return x; }
+
+int main(void)
+{
+    app_size = app_file_end - app_file;
+    void **fw = (void **)(RESIDENT + 0x23F0);
+    fw[3] = fw_alloc; fw[4] = fw_resolve; fw[5] = fw_free; fw[7] = fw_lookup; fw[8] = fw_describe;
+    fw[9] = fw_retire; fw[10] = fw_create; fw[11] = fw_write; fw[15] = fw_var_delete;
+    VARIABLES = (u32 *)&list_data;
+    API->clear = api_clear; API->draw_text_center = api_text; API->present = api_present;
+    API->wait_key = api_wait; API->poll_key = api_key; API->key_down = api_down;
+    API->delay_ms = api_delay; API->uninstall = (void *)&report;
+    HEAP[5] = ARENA; HEAP[6] = ARENA + ARENA_SIZE;
+
+    /* The list: apps are found by content, sorted by title, whatever their name. */
+    reset_archive(); fresh();
+    copy[12] = 'Z'; add("AAA", copy, app_size);
+    add("NOTES", "just a text file, nothing else", 30);
+    copy[12] = 'B'; add("OLD", copy, app_size); find((u16[]){0xE80E, 0xE80B, 0xE803}, 6)->status = 0;
+    copy[12] = 'M'; add("X9", copy, app_size);
+    copy[12] = 'A'; u8 *first = add("LASTONE", copy, app_size);
+    add("SHORT", copy, 84);
+    loader(0, 0, 0, 0);
+    check(API->app_count == 3 && CATALOG(0)[0] == 'A' && CATALOG(1)[0] == 'M' && CATALOG(2)[0] == 'Z', "sorted list");
+
+    /* A normal launch. */
+    check(run(0) == 0x1234 && !report.bad && !allocs && !shown, "runs");
+    check(report.text > (u32)first && report.text < (u32)first + app_size, "code runs in place");
+    check(report.ram >= ARENA && report.stack > report.high && report.stack < ARENA + ARENA_SIZE &&
+          report.high - report.low > 0x8000, "RAM layout");
+    check(events == 2, "keeps the back buffer");
+    check(run(0) == 0x1234 && !report.bad, "data is fresh on every launch");
+    check(run(3) == 0 && !report.text, "index out of range");
+    report.hook = nest;
+    check(run(1) == 7 && nested_result == 0 && !allocs && !W(0xFF8), "no nested apps");
+
+    /* Files, from a running app and on their own. */
+    report.hook = save_file; u32 size = 0;
+    check(run(2) == 0, "app writes a file");
+    const char *data = (const char *)loader(2, (u32)"SAVE1", (u32)&size, 0);
+    check(size == 6 && !memcmp(data, "abcdef", 6), "file_find");
+    check(loader(3, (u32)"save1", (u32)"xy", 2) == 0, "replace");
+    data = (const char *)loader(2, (u32)"SAVE1", (u32)&size, 0);
+    check(size == 2 && data[1] == 'y', "replaced");
+    check((int)loader(3, (u32)"1BAD", (u32)"xy", 2) == -1 && (int)loader(3, (u32)"NINECHARS", (u32)"xy", 2) == -1 &&
+          (int)loader(3, (u32)"SAVE1", (u32)"xy", 0) == -1, "bad file arguments");
+    check((int)loader(3, (u32)"SAVE1", ARCHIVE, ARCHIVE_SIZE - 0x10000) == -2 && live("SAVE1"), "full archive keeps the old file");
+    check(loader(4, (u32)"SAVE1", 0, 0) == 0 && !live("SAVE1") && (int)loader(4, (u32)"SAVE1", 0, 0) == -1, "file_delete");
+    check(!collected, "no collection with free space");
+
+    /* Files that an app deleted leave the OS's list after it, and only those. */
+    reset_archive(); fresh(); add("APP", copy, app_size); add("OLD1", "x", 1); add("OLD2", "x", 1); add("STAYS", "x", 1);
+    list_add("OLD1", 0x11, 1); list_add("STAYS", 0x11, 1); list_add("INRAM", 0x11, 0); list_add("LIST", 1, 1);
+    list_add("OLD2", 0x11, 1); list_add("APP", 0x11, 1);
+    loader(0, 0, 0, 0); report.hook = delete_files;
+    check(run(0) == 7 && deleted == 2 && events == 214, "deletes files");
+    check(!listed("OLD1") && !listed("OLD2") && listed("STAYS") && listed("INRAM") && listed("LIST") && listed("APP"), "list of variables");
+    report.hook = 0;
+
+    /* Too much stack is reported. */
+    report.hook = smash; run(0);
+    check(shown && !allocs, "stack overflow");
+    report.hook = 0;
+
+    /* A direct-screen app gives the back buffer away for the launch. */
+    fresh(); put(84 + 40, 1); only("DIRECT", app_size);
+    check(run(0) == 0x1234 && events == 124, "direct screen");
+
+    /* Not enough memory. */
+    fresh(); put(84 + 20, 0xF000); only("BIG", app_size);
+    check(run(0) == 0 && shown && !allocs, "needs more RAM");
+
+    /* Damaged and foreign files. */
+    fresh(); put(4, 2); only("V2", app_size);
+    check(API->app_count == 1 && run(0) == 0 && shown && !report.text, "old format is refused");
+    u32 text = ((const u32 *)(app_file + 84))[2];
+    rejects("image magic", 0, 0); rejects("image version", 4, 0x00400002);
+    rejects("text size", 8, text + 0x1000); rejects("huge text", 8, 0xFFFFFFFC); rejects("odd data", 12, 3);
+    rejects("huge BSS", 16, 0x40000000); rejects("huge stack", 24, 0x7FFFFFFC);
+    rejects("entry outside", 28, text); rejects("odd entry", 28, 1); rejects("no stack", 24, 0); rejects("GOT outside", 32, 0x10000);
+    rejects("relocation count", 36, 0x40000000); rejects("unknown flags", 40, 2);
+    fresh(); put(app_size - 4, 0x8000); only("BAD", app_size);
+    check(run(0) == 0 && shown && !report.text && !allocs, "relocation outside data");
+    for (u32 n = 0; n < app_size; n += 60) {
+        fresh(); only("CUT", n ? n : 1);
+        if (run(0) || report.text || allocs) { check(0, "truncated file"); break; }
+    }
+
+    /* Collect the space of replaced files after an app, when little is left. */
+    fresh(); only("APP", app_size);
+    add("DEAD", 0, 0x20000); u16 dead[5]; token(dead, "DEAD"); find(dead, 8)->status = 0;
+    add("LIVE", 0, 0x80000 - 0x20000 - 0x12000 - app_size);
+    check(run(0) == 0x1234 && collected == 1 && live("LIVE") && live("APP"), "collects");
+
+    /* Collecting never touches a user's file, whatever its name. */
+    reset_archive(); fresh(); add("APP", copy, app_size); add("EVGC", "mine", 4); add("EVGC0", "mine", 4);
+    add("DEAD", 0, 0x20000); find(dead, 8)->status = 0; add("LIVE", 0, 0x80000 - 0x20000 - 0x12000 - app_size);
+    loader(0, 0, 0, 0); collected = 0;
+    check(run(0) == 0x1234 && collected == 1 && live("EVGC") && live("EVGC0"), "collects beside a file of that name");
+
+    /* A file that did not fit asks for a collection, even with some space left. */
+    reset_archive(); add("APP", copy, app_size); add("DEAD", 0, 0x20000); find(dead, 8)->status = 0;
+    loader(0, 0, 0, 0); collected = 0; run(0);
+    check(!collected, "enough space");
+    report.hook = big_file; run(0);
+    check(collected == 1, "collects for a file that did not fit"); report.hook = 0;
+
+    /* Uninstall. */
+    list_words[0] = 0; list_add("ONE", 0x11, 1); list_add("DOOMA", 0x11, 1); list_add("KEEP", 0x11, 1);
+    fresh(); reset_archive(); add("ONE", copy, app_size); add("DOOMA", "EWD1....", 8); add("DOOMS3", "EVS1....", 8);
+    add("DOOMB", "from doom import *", 18);
+    add("DOOMY", "x", 1); put(4, 1); add("TWO", copy, app_size); add("KEEP", "x", 1);
+    loader(5, 0, 0, 0);
+    check(!live("ONE") && !live("TWO") && !live("DOOMA") && !live("DOOMS3") && live("KEEP") && live("DOOMY") && live("DOOMB"), "uninstall");
+    check(list_words[0] == 1 && listed("KEEP"), "uninstall cleans the list");
+
+    (void)stack_floor;
     semi(4, fails ? "loader tests FAILED\n" : "loader tests passed\n");
     { static char m[] = "checks: 000\n"; u32 v = checks; for (int i = 10; i > 7; i--) { m[i] = '0' + v % 10; v /= 10; } semi(4, m); }
     quit(fails != 0);
@@ -218,6 +315,7 @@ int main(void) {
 }
 static void fault(void) { semi(4, "FAULT\n"); quit(2); }
 void reset(void) { main(); }
+extern u32 stack_top[];
 __attribute__((section(".vectors"), used)) static void *const vec[16] = {
-    (void *)0x10180000, reset, fault, fault, fault, fault, fault, fault,
+    stack_top, reset, fault, fault, fault, fault, fault, fault,
     0, 0, 0, fault, fault, 0, fault, fault };
