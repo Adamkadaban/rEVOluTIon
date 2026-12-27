@@ -59,8 +59,8 @@
       "title": "CONNECT 4",
       "desc": "Four in a row",
       "file": "apps/connect4.evapp",
-      "sha256": "3237a71b7e06aedbda0344abd2a07c49f17d39c8bb35da33727f3ed07a28fbea",
-      "size": 2392
+      "sha256": "87b0c025a986705a9cb4aa64f129970ce72d28751d1615fd9d6cadb94ce1dbe7",
+      "size": 5632
     },
     {
       "id": "fractals",
