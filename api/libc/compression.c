@@ -93,3 +93,83 @@ void zx7_Decompress(void *dst, const void *src)
     (void)evo_zx7_decompress((uint8_t *)dst, (size_t)-1,
                              (const uint8_t *)src, (size_t)-1, NULL);
 }
+
+/* Matches can overlap what they write. */
+static uint8_t *copy_back(uint8_t *to, size_t offset, size_t length)
+{
+    for (; length--; to++) *to = to[-(ptrdiff_t)offset];
+    return to;
+}
+
+struct zx0 { const uint8_t *in; unsigned mask, bits; int reuse; };
+
+static unsigned zx0_bit(struct zx0 *z)
+{
+    if (z->reuse) {                 /* the low bit of the last offset byte */
+        z->reuse = 0;
+        return z->in[-1] & 1u;
+    }
+    z->mask >>= 1;
+    if (!z->mask) {
+        z->mask = 128;
+        z->bits = *z->in++;
+    }
+    return (z->bits & z->mask) != 0;
+}
+
+/* Interlaced Elias gamma code. */
+static size_t zx0_number(struct zx0 *z, unsigned invert)
+{
+    size_t v = 1;
+    while (!zx0_bit(z)) v = v << 1 | (zx0_bit(z) ^ invert);
+    return v;
+}
+
+void zx0_Decompress(void *dst, const void *src)
+{
+    struct zx0 z = { src, 0, 0, 0 };
+    uint8_t *out = dst;
+    size_t offset = 1;
+    for (;;) {
+        for (size_t n = zx0_number(&z, 0); n--;) *out++ = *z.in++;
+        if (!zx0_bit(&z)) {
+            out = copy_back(out, offset, zx0_number(&z, 0));
+            if (!zx0_bit(&z)) continue;
+        }
+        do {
+            size_t high = zx0_number(&z, 1);
+            if (high == 256) return;
+            offset = high * 128 - (*z.in++ >> 1);
+            z.reuse = 1;
+            out = copy_back(out, offset, zx0_number(&z, 0) + 1);
+        } while (zx0_bit(&z));
+    }
+}
+
+static size_t lz4_length(const uint8_t **in, size_t length)
+{
+    unsigned more = length == 15 ? 255 : 0;
+    while (more == 255) length += more = *(*in)++;
+    return length;
+}
+
+size_t lz4_Decompress_Block(void *dst, const void *src, size_t size)
+{
+    const uint8_t *in = src, *end = in + size;
+    uint8_t *out = dst;
+    while (in < end) {
+        unsigned token = *in++;
+        for (size_t n = lz4_length(&in, token >> 4); n--;) *out++ = *in++;
+        if (in >= end) break;       /* the last sequence has no match */
+        size_t offset = in[0] | (size_t)in[1] << 8;
+        in += 2;
+        out = copy_back(out, offset, lz4_length(&in, token & 15) + 4);
+    }
+    return (size_t)(out - (uint8_t *)dst);
+}
+
+void lz4_Decompress(void *dst, const void *src)
+{
+    const uint8_t *in = src;
+    lz4_Decompress_Block(dst, in + 3, in[0] | (size_t)in[1] << 8 | (size_t)in[2] << 16);
+}

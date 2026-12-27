@@ -16,7 +16,7 @@ host() {
     dir=$OUT/host-$1; shift
     mkdir -p "$dir"
     objs=
-    for src in string ctype stdlib stdbit malloc printf console file compression keypadc graphx math time; do
+    for src in string ctype stdlib stdbit malloc printf console file scanf strtod ce fontlibc compression keypadc graphx math time; do
         gcc -std=gnu11 -O1 -g -ffreestanding -fno-common $WARN -Wno-undef "$@" \
             -I"$API/include" -I"$API" -c "$API/libc/$src.c" -o "$dir/$src.o"
         objs="$objs $dir/$src.o"

@@ -170,3 +170,11 @@ implementation are distributed under the BSD 2-Clause License:
 > CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 > ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 > POSSIBILITY OF SUCH DAMAGE.
+
+## CE toolchain interfaces
+
+The CE-compatible headers in `api/include` (`graphx.h`, `keypadc.h`, `fileioc.h`,
+`fontlibc.h`, `compression.h`, `tice.h`, `sys/` and `ti/`) use the names, constants
+and data layouts of the
+[CE C/C++ toolchain](https://github.com/CE-Programming/toolchain) (LGPL-3.0), so that
+programs written for it can be built. The code behind them is part of this project.

@@ -9,7 +9,7 @@
  * - Only AppVars exist. The functions for other variable types fail, and there
  *   are none for real numbers, lists, matrices, tokens or the VAT.
  * - Files can be larger than 64 KB, so sizes and offsets are size_t.
- * - ti_Close() returns 0 if the file could not be stored.
+ * - ti_Close() returns 0 if the file could not be stored. Empty files are not stored.
  * - Garbage collection never runs during an app, so the functions given to
  *   ti_SetGCBehavior() are not called.
  * - ti_Detect() also finds Python programs and EVOKER apps. */
@@ -79,6 +79,11 @@ static inline uint8_t ti_RenameVar(const char *old_name, const char *new_name, u
 static inline char *ti_DetectVar(void **position, const char *text, uint8_t type)
 {
     return type == OS_TYPE_APPVAR ? ti_Detect(position, text) : NULL;
+}
+static inline char *ti_DetectAny(void **position, const char *text, uint8_t *type)
+{
+    *type = OS_TYPE_APPVAR;
+    return ti_Detect(position, text);
 }
 static inline void ti_SetGCBehavior(void (*before)(void), void (*after)(void))
 {

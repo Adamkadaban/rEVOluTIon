@@ -41,6 +41,7 @@ static struct handler_list quick_handlers = {
 };
 static unsigned fini_done;
 void (*__evo_store_files)(void);
+void (*__evo_show_screen)(void);
 
 static int add_handler(struct handler_list *list, void (*fn)(void *), void *arg)
 {

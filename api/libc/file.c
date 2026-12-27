@@ -319,8 +319,16 @@ int rename(const char *from, const char *to)
     size_t size;
     if (!copy_name(old, from) || !copy_name(new, to)) return fail(EINVAL);
     const void *data = find(old, &size);
+    if (data && !strcmp(old, new)) return 0;
+    /* A file that is open for writing is stored under its new name later. */
+    for (FILE *f = files; f != files + FOPEN_MAX; f++) {
+        if (!(f->flags & WRITE) || strcmp(f->name, old)) continue;
+        memcpy(f->name, new, sizeof new);
+        f->flags |= CHANGED;
+        if (data) evo_api()->file_delete(old);
+        return 0;
+    }
     if (!data) return fail(ENOENT);
-    if (!strcmp(old, new)) return 0;
     /* Do not make the OS read the flash that it is writing. */
     void *copy = malloc(size);
     if (!copy) return fail(ENOMEM);

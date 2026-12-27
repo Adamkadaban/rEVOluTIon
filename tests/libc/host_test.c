@@ -4,6 +4,8 @@
 #include <byteswap.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fontlibc.h>
+#include <tice.h>
 #include <fileioc.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -36,6 +38,7 @@ int host_snprintf(char *buf, size_t n, const char *fmt, ...);
 /* Pieces of the runtime that crt0.S and runtime.c supply on the target. */
 struct evo_crt_state __evo_crt_state;
 void (*__evo_store_files)(void);
+void (*__evo_show_screen)(void);
 AppAPI *evo_api(void) { return __evo_crt_state.api; }
 void abort(void) { host_abort(); for (;;) { } }
 
@@ -955,7 +958,7 @@ static void test_compression(void)
 
 /* A small archive. Replaced files keep their data, as in flash. */
 static struct { char name[9]; const unsigned char *data; u32 size; } archive[12];
-static unsigned char flash[4096];
+static unsigned char flash[8192];
 static u32 flash_used, flash_writes, flash_limit;
 
 static int archive_index(const char *name)
@@ -1080,6 +1083,9 @@ static void test_files(void)
 
     CHECK(rename("NOTES", "OTHER") == 0 && archive_index("NOTES") < 0 && archive_index("OTHER") >= 0);
     CHECK(rename("NOTES", "X") == EOF && errno == ENOENT);
+    f = fopen("OTHER", "a");
+    CHECK(fputc('+', f) == '+' && rename("OTHER", "MOVED") == 0 && archive_index("OTHER") < 0 && fclose(f) == 0);
+    CHECK(archive_find("MOVED", &writes) && writes == 1001 && rename("MOVED", "OTHER") == 0);
     CHECK(remove("other") == 0 && remove("OTHER") == EOF);
 
     /* exit() stores what is still open. A reader keeps the old contents. */
@@ -1123,6 +1129,342 @@ static void test_files(void)
     __evo_crt_state.api = old_api;
 }
 
+static void test_numbers_from_text(void)
+{
+    static const struct { const char *text; double value; int used; } cases[] = {
+        { "0", 0, 1 }, { " -12.5e1x", -125, 8 }, { "1e", 1, 1 }, { "1e+", 1, 1 }, { ".5", .5, 2 },
+        { "5.", 5, 2 }, { ".", 0, 0 }, { "-", 0, 0 }, { "+.e3", 0, 0 }, { "0.1", 0.1, 3 },
+        { "123456789012345678", 123456789012345678., 18 }, { "1e22", 1e22, 4 },
+        { "0.000001", 0.000001, 8 }, { "3.14159265358979", 3.14159265358979, 16 },
+        { "1000000000000000000000000000000", 1e30, 31 }, { "0x10", 0, 1 }, { "1.2.3", 1.2, 3 },
+    };
+    char *end;
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+        double v = strtod(cases[i].text, &end), error = v - cases[i].value;
+        if (error < 0) error = -error;
+        CHECK(end - cases[i].text == cases[i].used);
+        CHECK(error <= (cases[i].value < 0 ? -cases[i].value : cases[i].value) * 4e-16);
+    }
+    errno = 0;
+    CHECK(__builtin_isinf(strtod("1e999", NULL)) && errno == ERANGE);
+    errno = 0;
+    CHECK(strtod("-1e-999", NULL) == 0 && errno == ERANGE && strtod("0e999", NULL) == 0);
+    CHECK(__builtin_isinf(strtod("-Infinity!", &end)) && *end == '!' && __builtin_isnan(strtod("nan", NULL)));
+    errno = 0;
+    CHECK(strtof("1e39", NULL) > 1e38f && errno == ERANGE && strtof("0.1", NULL) == 0.1f && atof("2.5") == 2.5);
+
+    int a = 0, b = 0, c = 0;
+    char word[8], set[8], two[2];
+    short s = 0; long long big = 0; double d = 0; float f = 0; unsigned u = 0; signed char tiny = 0;
+    CHECK(sscanf("12 -7,0x1F", "%d%d,%i", &a, &b, &c) == 3 && a == 12 && b == -7 && c == 31);
+    CHECK(sscanf("  apples: 4.5e1 2.25", "%7s %lf%f", word, &d, &f) == 3 && !strcmp(word, "apples:") && d == 45 && f == 2.25f);
+    CHECK(sscanf("abc123", "%[a-c]%2c%n", set, two, &a) == 2 && !strcmp(set, "abc") && two[0] == '1' && two[1] == '2' && a == 5);
+    CHECK(sscanf("x]y", "%[^]]%*c%c", set, two) == 2 && !strcmp(set, "x") && two[0] == 'y');
+    CHECK(sscanf("12345", "%2d%*1d%hd", &a, &s) == 2 && a == 12 && s == 45);
+    CHECK(sscanf("-9000000000 017 ff 300", "%lld %i %x %hhd", &big, &a, &u, &tiny) == 4 &&
+          big == -9000000000LL && a == 15 && u == 255 && tiny == 44);
+    CHECK(sscanf("50%", "%d%%", &a) == 1 && a == 50 && sscanf("x", "%d", &a) == 0);
+    CHECK(sscanf("", "%d", &a) == EOF && sscanf("7", "%d %d", &a, &b) == 1 && sscanf("7", "8") == 0);
+}
+
+static void test_dates(void)
+{
+    char text[128];
+    /* 2024-02-29 13:05:09, a Thursday */
+    time_t t = 1709211909;
+    struct tm tm = *gmtime(&t);
+    CHECK(tm.tm_year == 124 && tm.tm_mon == 1 && tm.tm_mday == 29 && tm.tm_wday == 4 && tm.tm_yday == 59);
+    CHECK(tm.tm_hour == 13 && tm.tm_min == 5 && tm.tm_sec == 9 && mktime(&tm) == t);
+    CHECK(strftime(text, sizeof text, "%a %A %b %B %d %e %H %I %j %p %y %u|%F %T|%D %R%%", &tm) &&
+          !strcmp(text, "Thu Thursday Feb February 29 29 13 01 060 PM 24 4|2024-02-29 13:05:09|02/29/24 13:05%"));
+    CHECK(!strcmp(asctime(&tm), "Thu Feb 29 13:05:09 2024\n"));
+    CHECK(strftime(text, 11, "%F", &tm) == 10 && strftime(text, 10, "%F", &tm) == 0);
+    /* Every day for 136 years, forward and back. */
+    for (uint32_t day = 0; day < 49000; day++) {
+        time_t start = day * 86400UL;
+        tm = *gmtime(&start);
+        CHECK(mktime(&tm) == start && tm.tm_wday == (int)((day + 4) % 7));
+    }
+    tm = (struct tm){ .tm_year = 123, .tm_mon = 13, .tm_mday = 30, .tm_sec = -1 };
+    CHECK(mktime(&tm) != (time_t)-1 && tm.tm_mon == 1 && tm.tm_mday == 29 && tm.tm_hour == 23 && tm.tm_sec == 59);
+    tm = (struct tm){ .tm_year = 60, .tm_mday = 1 };
+    CHECK(mktime(&tm) == (time_t)-1);
+}
+
+static unsigned shows, waited;
+static void count_show(void) { shows++; }
+static void count_wait(u32 ms) { waited += ms; }
+static u16 next_key;
+static u16 give_key(void) { u16 k = next_key; next_key = 0; return k; }
+
+static void test_ce_functions(void)
+{
+    static AppAPI api;
+    AppAPI *old_api = __evo_crt_state.api;
+    api.delay_ms = count_wait; api.poll_key = give_key; api.wait_key = give_key;
+    __evo_crt_state.api = &api;
+    __evo_show_screen = count_show;
+    delay(5); msleep(6); sleep(2); usleep(1500); ticksleep(1);
+    CHECK(waited == 5 + 6 + 2000 + 2 + 1 && shows == 6);
+    next_key = K_ENTER;
+    CHECK(os_GetCSC() == sk_Enter && os_GetCSC() == 0);
+    next_key = K_D7;
+    CHECK(os_GetKey() == k_7);
+    next_key = K_ALPHA;
+    CHECK(os_GetKey() == 0xFF);
+    srandom(0);
+    for (int i = 0; i < 1000; i++) { int r = (int)randInt(3, 6); CHECK(r >= 3 && r <= 6); }
+    __evo_show_screen = NULL;
+    __evo_crt_state.api = old_api;
+}
+
+static int lit(int x, int y, int color) { return pixels[y * 320 + x] == expected_color((uint8_t)color); }
+static int count_lit(int color)
+{
+    int n = 0;
+    for (int i = 0; i < 320 * 240; i++) n += pixels[i] == expected_color((uint8_t)color);
+    return n;
+}
+/* Every character is a box of 6x8 with its lower right pixel missing. */
+static void box_text(int x, int y, const char *s, u16 color, int scale)
+{
+    for (; *s; s++, x += 6 * scale)
+        for (int i = 0; i < 6 * scale; i++)
+            for (int j = 0; j < 8 * scale; j++)
+                if (i / scale != 5 || j / scale != 7) pixels[(y + j) * 320 + x + i] = color;
+}
+static u32 box_width(const char *s, int scale) { return (u32)strlen(s) * 6 * (u32)scale; }
+
+static void test_graphx_more(void)
+{
+    static AppAPI api;
+    static const uint8_t arrow_data[2 + 9] = { 3, 3, 1, 2, 3, 0, 5, 0, 7, 0, 0 };
+    const gfx_sprite_t *arrow = (const gfx_sprite_t *)arrow_data;
+    gfx_TempSprite(out, 6, 6);
+    gfx_UninitedRLETSprite(rle, 32);
+    AppAPI *old_api = __evo_crt_state.api;
+
+    api.fb = pixels; api.present = count_show; api.draw_text = box_text; api.text_width = box_width; api.api_version = 6;
+    __evo_crt_state.api = &api;
+    gfx_Begin();
+
+    /* What was drawn to the screen is shown once, and the buffer only on a swap. */
+    shows = 0;
+    gfx_FillScreen(0);
+    __evo_show_screen(); __evo_show_screen();
+    CHECK(shows == 1);
+    gfx_SetDrawBuffer();
+    gfx_FillScreen(0);
+    __evo_show_screen();
+    CHECK(shows == 1);
+    gfx_SwapDraw();
+    CHECK(shows == 2);
+
+    /* Rotation in quarters, both ways of doing it. */
+    static const uint8_t clockwise[9] = { 7, 0, 1, 0, 5, 2, 0, 0, 3 };
+    gfx_SetTransparentColor(0);
+    CHECK(gfx_RotateSpriteC(arrow, out) == out && !memcmp(out->data, clockwise, 9));
+    gfx_UninitedSprite(back, 6, 6);
+    gfx_RotateSpriteCC(out, back);
+    CHECK(!memcmp(back, arrow_data, sizeof arrow_data));
+    gfx_RotateSpriteHalf(arrow, out);
+    CHECK(out->data[8] == 1 && out->data[2] == 7);
+    gfx_RotateSprite(arrow, out, 0);
+    CHECK(!memcmp(out, arrow_data, sizeof arrow_data));
+    CHECK(gfx_RotateScaleSprite(arrow, out, 0, 128)->width == 6 && out->data[0] == 1 && out->data[1] == 1 &&
+          out->data[7] == 1 && out->data[5] == 3);
+    out->width = 6; out->height = 3;
+    gfx_ScaleSprite(arrow, out);
+    CHECK(out->data[0] == 1 && out->data[1] == 1 && out->data[5] == 3 && out->data[8] == 5);
+
+    /* Drawing a rotated sprite does the same as rotating and then drawing it. */
+    static uint8_t big_data[2 + 256], turned_data[2 + 33 * 33];
+    static uint16_t expected[320 * 240];
+    gfx_sprite_t *big = (gfx_sprite_t *)big_data, *turned = (gfx_sprite_t *)turned_data;
+    big->width = big->height = 16;
+    for (int i = 0; i < 256; i++) big->data[i] = (uint8_t)(1 + i % 250);
+    for (int angle = 0; angle < 256; angle += 7) {
+        gfx_FillScreen(0);
+        gfx_TransparentSprite(gfx_RotateScaleSprite(big, turned, (uint8_t)angle, 100), 300, -5);
+        memcpy(expected, (const void *)pixels, sizeof expected);
+        gfx_FillScreen(0);
+        CHECK(gfx_RotatedScaledTransparentSprite(big, 300, -5, (uint8_t)angle, 100) == 25);
+        CHECK(!memcmp(expected, (const void *)pixels, sizeof expected) && count_lit(0) < 320 * 240);
+    }
+
+    /* Run lengths: a row is transparent, opaque, transparent... */
+    static const uint8_t runs[] = { 3, 3, 0, 3, 1, 2, 3, 1, 1, 5, 1, 0, 1, 7, 2 };
+    gfx_ConvertToRLETSprite(arrow, rle);
+    CHECK(!memcmp(rle, runs, sizeof runs));
+    gfx_rletsprite_t *made = gfx_ConvertMallocRLETSprite(arrow);
+    CHECK(made && !memcmp(made, runs, sizeof runs));
+    free(made);
+    memset(out, 0xEE, 11);
+    gfx_ConvertFromRLETSprite(rle, out);
+    CHECK(!memcmp(out, arrow_data, sizeof arrow_data));
+    gfx_FillScreen(9);
+    gfx_RLETSprite(rle, -1, 238);
+    CHECK(lit(0, 238, 2) && lit(1, 238, 3) && lit(0, 239, 5) && lit(1, 239, 9) && count_lit(9) == 320 * 240 - 3);
+    gfx_RLETSprite(rle, INT_MAX, INT_MIN);
+    gfx_RLETSprite(rle, INT_MIN, 0);
+    CHECK(count_lit(9) == 320 * 240 - 3);
+
+    /* Shapes. */
+    gfx_FillScreen(0);
+    gfx_SetColor(6);
+    gfx_FillEllipse(100, 100, 20, 10);
+    int area_of_ellipse = count_lit(6);
+    CHECK(area_of_ellipse > 590 && area_of_ellipse < 680 && lit(80, 100, 6) && lit(120, 100, 6) &&
+          lit(100, 90, 6) && lit(100, 110, 6) && !lit(79, 100, 6) && !lit(100, 89, 6));
+    gfx_FillScreen(0);
+    gfx_Ellipse(100, 100, 20, 10);
+    CHECK(lit(80, 100, 6) && lit(100, 90, 6) && lit(100, 110, 6) && lit(120, 100, 6) && !lit(100, 100, 6));
+    /* Closed: a fill from inside stays inside. */
+    gfx_FloodFill(100, 100, 7);
+    CHECK(lit(100, 100, 7) && !lit(0, 0, 7) && count_lit(6) + count_lit(7) == area_of_ellipse);
+    gfx_FillScreen(0);
+    static const int triangle[6] = { 10, 10, 50, 10, 10, 50 };
+    gfx_Polygon(triangle, 3);
+    CHECK(lit(30, 10, 6) && lit(10, 30, 6) && lit(30, 30, 6) && !lit(20, 20, 6));
+    gfx_SetClipRegion(5, 5, 60, 60);
+    gfx_FloodFill(55, 55, 8);
+    CHECK(lit(5, 5, 8) && lit(59, 59, 8) && !lit(4, 5, 8) && !lit(60, 59, 8) && lit(20, 20, 0));
+    gfx_FloodFill(200, 200, 8);
+    CHECK(lit(200, 200, 0));
+
+    /* Shifts stay in the clip region. */
+    gfx_SetClipRegion(0, 0, 320, 240);
+    gfx_FillScreen(0);
+    gfx_SetClipRegion(10, 10, 20, 20);
+    gfx_SetColor(5); gfx_SetPixel(12, 12);
+    gfx_ShiftRight(3); CHECK(lit(15, 12, 5));
+    gfx_ShiftDown(4); CHECK(lit(15, 16, 5));
+    gfx_ShiftLeft(5); CHECK(lit(10, 16, 5));
+    gfx_ShiftUp(6); CHECK(lit(10, 10, 5));
+    gfx_ShiftUp(200);
+    gfx_SetClipRegion(0, 0, 320, 240);
+    CHECK(lit(9, 16, 0) && lit(20, 12, 0));
+    gfx_FillScreen(0);
+    gfx_SetPixel(1, 1); gfx_SetPixel(4, 4);
+    gfx_CopyRectangle(gfx_buffer, gfx_buffer, 0, 0, 2, 2, 6, 6);
+    CHECK(lit(3, 3, 5) && lit(6, 6, 5) && lit(1, 1, 5) && lit(4, 4, 0));
+
+    CHECK(gfx_Darken(0xFFFF, 0) == 0 && gfx_Darken(0x7FFF, 255) == 0x7FFF - 0x8000 + 0x8000 && gfx_Lighten(0, 0) == 0xFFFF);
+    CHECK(gfx_Darken(gfx_RGBTo1555(248, 0, 0), 128) == 16 << 10);
+
+    /* Built-in text, with its background, and then custom characters. */
+    static const uint8_t dot[8] = { 0x80, 0, 0, 0, 0, 0, 0, 0xC0 };
+    gfx_FillScreen(0);
+    gfx_SetTextFGColor(3); gfx_SetTextBGColor(4); gfx_SetTextTransparentColor(255);
+    gfx_PrintStringXY("ab", 10, 20);
+    CHECK(count_lit(3) == 2 * 47 && count_lit(4) == 2 && lit(15, 27, 4) && gfx_GetTextX() == 22);
+    CHECK(gfx_GetSpriteChar('a')->data[0] == 3 && gfx_GetSpriteChar('a')->data[7 * 8 + 5] == 4 && lit(0, 0, 0));
+    gfx_SetTextScale(1, 2);
+    gfx_PrintStringXY("a", 100, 100);
+    CHECK(lit(100, 115, 3) && lit(105, 115, 4) && lit(100, 116, 0));
+    gfx_SetTextScale(1, 1);
+    gfx_SetTextBGColor(255);
+    uint8_t *after = gfx_SetCharData('b', dot);
+    CHECK(after && after == gfx_SetCharData('c', NULL) && gfx_SetCharData('b', NULL)[7] == 0xC0);
+    gfx_FillScreen(0);
+    gfx_PrintStringXY("b", 50, 50);
+    CHECK(count_lit(3) == 3 && lit(50, 50, 3) && lit(51, 57, 3));
+    gfx_PrintStringXY("a", 60, 50);
+    CHECK(count_lit(3) == 3 + 47);
+    gfx_SetFontData(NULL);
+    gfx_SetMonospaceFont(8);
+    CHECK(gfx_GetStringWidth("abc") == 24);
+    gfx_SetTextConfig(gfx_text_clip);
+    gfx_SetClipRegion(0, 0, 53, 240);
+    gfx_FillScreen(0);
+    gfx_PrintStringXY("a", 50, 50);
+    CHECK(count_lit(3) == 3 * 8);
+
+    /* A font with two characters, 'A' (10 wide) and 'B' (3 wide), 2 pixels high. */
+    static const uint8_t font[] = {
+        0, 2, 2, 'A', 18, 0, 0, 20, 0, 0, 0, 1, 1, 0x80, 0, 0, 0, 2,
+        10, 3,                              /* widths */
+        24 - 1, 0, 28 - 2, 0,               /* bitmaps, from their third byte */
+        0x40, 0x80, 0xC0, 0xFF,             /* A: x.......  .x / xxxxxxxx xx */
+        0xA0, 0x40                          /* B: x.x / .x. */
+    };
+    static const uint8_t pack_start[] = { 'F', 'O', 'N', 'T', 'P', 'A', 'C', 'K', 0, 0, 0, 1, 15, 0, 0 };
+    static uint8_t pack[sizeof pack_start + sizeof font];
+    memcpy(pack, pack_start, sizeof pack_start);
+    memcpy(pack + sizeof pack_start, font, sizeof font);
+    CHECK(!fontlib_LoadFont((const fontlib_font_t *)(font + 1), 0));
+    CHECK(fontlib_GetFontByIndexRaw((const fontlib_font_pack_t *)pack, 1) == NULL);
+    fontlib_font_t *found = fontlib_GetFontByStyleRaw((const fontlib_font_pack_t *)pack, 1, 9, 0x80, 0x80, 0, FONTLIB_ITALIC);
+    CHECK((uint8_t *)found == pack + 15 && fontlib_LoadFont(found, 0));
+    gfx_SetClipRegion(0, 0, 320, 240);
+    gfx_FillScreen(0);
+    CHECK(fontlib_GetStringWidth("AB\nA") == 13 && *fontlib_GetLastCharacterRead() == '\n' && fontlib_GetCurrentFontHeight() == 4);
+    fontlib_SetWindow(10, 10, 14, 8);
+    fontlib_HomeUp();
+    fontlib_SetColors(3, 4);
+    CHECK(fontlib_DrawString("A") == 20 && lit(10, 11, 3) && lit(11, 11, 4) && lit(19, 11, 3) && lit(19, 12, 3) &&
+          lit(10, 10, 4) && lit(10, 13, 4) && count_lit(3) == 12);
+    /* 'B' fits, the next 'A' wraps, and the window is then full. */
+    CHECK(fontlib_DrawString("BAxB") == 20 && *fontlib_GetLastCharacterRead() == 'x' && lit(20, 11, 3) &&
+          lit(21, 12, 3) && lit(10, 15, 3) && fontlib_GetCursorY() == 14);
+    CHECK(fontlib_Newline());
+    fontlib_SetNewlineOptions(FONTLIB_AUTO_SCROLL);
+    fontlib_SetCursorPosition(10, 14);
+    CHECK(!fontlib_Newline() && fontlib_GetCursorY() == 14 && lit(10, 11, 3) && lit(20, 11, 4) + lit(20, 11, 0) == 1);
+
+    gfx_SetDrawScreen();
+    gfx_FillScreen(1);
+    gfx_End();
+    CHECK(shows == 3);
+    __evo_show_screen = NULL;
+    __evo_crt_state.api = old_api;
+}
+
+static void test_more_compression(void)
+{
+    static const uint8_t zx0[] = {
+        104, 104, 101, 108, 224, 111, 32, 244, 33, 19, 44, 32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31, 32, 33, 34, 35, 36, 37, 38, 39, 133, 176, 110, 65, 254, 17, 18, 178, 0, 84, 37,
+        1, 210, 6, 8, 10, 12, 15, 18, 21, 24, 28, 32, 36, 40, 45, 50, 55, 60, 66, 72, 78,
+        84, 91, 98, 105, 112, 120, 128, 136, 144, 153, 162, 171, 180, 190, 200, 210, 220,
+        231, 242, 253, 8, 20, 32, 44, 56, 69, 82, 95, 108, 122, 136, 150, 164, 179, 194,
+        209, 224, 240, 0, 16, 32, 49, 66, 83, 100, 118, 136, 154, 172, 191, 210, 229, 248,
+        12, 32, 52, 72, 93, 114, 135, 156, 178, 200, 222, 244, 11, 34, 57, 80, 104, 128,
+        152, 176, 201, 226, 251, 20, 46, 72, 98, 124, 151, 178, 205, 232, 4, 32, 60, 88,
+        117, 146, 175, 204, 234, 254, 77, 85, 86
+    };
+    static const uint8_t lz4[] = {
+        193, 0, 0, 109, 104, 101, 108, 108, 111, 32, 6, 0, 255, 27, 44, 32, 0, 1, 2, 3, 4,
+        5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+        27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 0, 21, 31, 65, 1, 0, 255,
+        25, 33, 0, 0, 86, 1, 240, 109, 6, 8, 10, 12, 15, 18, 21, 24, 28, 32, 36, 40, 45, 50,
+        55, 60, 66, 72, 78, 84, 91, 98, 105, 112, 120, 128, 136, 144, 153, 162, 171, 180,
+        190, 200, 210, 220, 231, 242, 253, 8, 20, 32, 44, 56, 69, 82, 95, 108, 122, 136,
+        150, 164, 179, 194, 209, 224, 240, 0, 16, 32, 49, 66, 83, 100, 118, 136, 154, 172,
+        191, 210, 229, 248, 12, 32, 52, 72, 93, 114, 135, 156, 178, 200, 222, 244, 11, 34,
+        57, 80, 104, 128, 152, 176, 201, 226, 251, 20, 46, 72, 98, 124, 151, 178, 205, 232,
+        4, 32, 60, 88, 117, 146, 175, 204, 234, 104, 101, 108, 108, 111, 32, 104, 101, 108,
+        108, 111
+    };
+    static uint8_t want[536], got[540];
+    size_t n = 0;
+    memcpy(want, "hello hello hello hello, ", 25); n = 25;
+    for (int i = 0; i < 80; i++) want[n++] = (uint8_t)(i % 40);
+    memset(want + n, 'A', 300); n += 300;
+    for (unsigned i = 0; i < 120; i++) want[n++] = (uint8_t)(i * i >> 3);
+    memcpy(want + n, "hello hello", 11);
+
+    memset(got, 0xEE, sizeof got);
+    zx0_Decompress(got, zx0);
+    CHECK(!memcmp(got, want, 536) && got[536] == 0xEE);
+    memset(got, 0xEE, sizeof got);
+    CHECK(lz4_Decompress_Block(got, lz4 + 3, sizeof lz4 - 3) == 536 && !memcmp(got, want, 536) && got[536] == 0xEE);
+    memset(got, 0xEE, sizeof got);
+    lz4_Decompress(got, lz4);
+    CHECK(!memcmp(got, want, 536) && got[536] == 0xEE);
+}
+
 int evo_test_main(void);
 int evo_test_main(void)
 {
@@ -1144,6 +1486,11 @@ int evo_test_main(void)
     test_graphx();
     test_math_time();
     test_compression();
+    test_more_compression();
+    test_numbers_from_text();
+    test_dates();
+    test_ce_functions();
+    test_graphx_more();
     host_log("host libc tests passed");
     return 0;
 }

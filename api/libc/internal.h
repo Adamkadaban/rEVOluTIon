@@ -21,6 +21,12 @@ void __evo_run_init(void);
 
 /* Draw one character without presenting. */
 void __evo_console_putc(char c);
+/* A horizontal line in a GraphX color, clipped to the screen. */
+void __evo_gfx_span(int x, int y, int width, unsigned char color);
+
+/* Set by gfx_Begin(). Everything that waits or reads keys calls it. */
+extern void (*__evo_show_screen)(void);
+
 /* Set once a file is open for writing; exit() calls it. */
 extern void (*__evo_store_files)(void);
 

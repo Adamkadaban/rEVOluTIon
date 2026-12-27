@@ -1,14 +1,15 @@
-/* RGB565 implementation of the common GraphX API subset. */
+/* RGB565 implementation of the GraphX API. */
 #include <graphx.h>
 #include <evo_runtime.h>
 #include <string.h>
 #include <stdlib.h>
+#include "internal.h"
 
 uint16_t gfx_palette[256];
 
 static struct {
     AppAPI *api;
-    uint8_t active;
+    uint8_t active, changed;
     uint8_t color, transparent;
     int xmin, ymin, xmax, ymax;
     uint8_t draw;
@@ -16,6 +17,7 @@ static struct {
     uint8_t text_sx, text_sy, text_clip, text_mono, text_height;
     int text_x, text_y;
     const uint8_t *font_data, *font_spacing;
+    uint8_t *own_font;          /* from gfx_SetCharData(), 8 bytes per character */
 } gx;
 
 static inline uint16_t rgb565(uint8_t idx)
@@ -32,6 +34,16 @@ static inline uint16_t *fb(void)
 static void ensure(void)
 {
     if (!gx.active) gfx_Begin();
+    gx.changed = 1;
+}
+
+/* CE programs that draw to the screen, not to the buffer, never ask for it to be
+ * shown. The functions that wait or read keys do it for them. */
+static void show_screen(void)
+{
+    if (!gx.active || !gx.changed || gx.draw != gfx_screen) return;
+    gx.changed = 0;
+    gx.api->present();
 }
 
 static void default_palette(void)
@@ -47,6 +59,7 @@ void gfx_Begin(void)
 {
     gx.api = evo_api();
     gx.active = 1;
+    __evo_show_screen = show_screen;
     gx.color = 0;
     gx.transparent = 0;
     gx.xmin = 0; gx.ymin = 0; gx.xmax = GFX_LCD_WIDTH; gx.ymax = GFX_LCD_HEIGHT;
@@ -61,6 +74,7 @@ void gfx_Begin(void)
 
 void gfx_End(void)
 {
+    show_screen();
     gx.active = 0;
 }
 
@@ -114,6 +128,12 @@ static void fill_span(int x, int y, int w, uint16_t c, int use_clip)
         uint16_t *row = p + yy * GFX_LCD_WIDTH;
         for (int xx = x0; xx < x1; xx++) row[xx] = c;
     }
+}
+
+void __evo_gfx_span(int x, int y, int width, uint8_t color)
+{
+    ensure();
+    fill_span(x, y, width, rgb565(color), 0);
 }
 
 void gfx_FillScreen(uint8_t index)
@@ -330,10 +350,10 @@ bool gfx_GetClipRegion(gfx_region_t *region)
     return region->xmin < region->xmax && region->ymin < region->ymax;
 }
 
-void gfx_SetDraw(uint8_t location) { gx.draw = location; }
+void gfx_SetDraw(uint8_t location) { show_screen(); gx.draw = location; }
 uint8_t gfx_GetDraw(void) { return gx.draw; }
 void gfx_Wait(void) { }
-void gfx_SwapDraw(void) { ensure(); gx.api->present(); }
+void gfx_SwapDraw(void) { ensure(); gx.api->present(); gx.changed = 0; }
 void gfx_Blit(gfx_location_t src) { ensure(); if (src == gfx_buffer) gx.api->present(); }
 void gfx_BlitLines(gfx_location_t src, uint8_t y_loc, uint8_t num_lines)
 {
@@ -521,38 +541,111 @@ int gfx_GetTextX(void) { return gx.text_x; }
 int gfx_GetTextY(void) { return gx.text_y; }
 void gfx_SetTextXY(int x, int y) { gx.text_x = x; gx.text_y = y; }
 uint8_t *gfx_SetFontData(const uint8_t *data) { const uint8_t *old = gx.font_data; gx.font_data = data; return (uint8_t *)old; }
-uint8_t *gfx_SetCharData(uint8_t index, const uint8_t *data) { (void)index; (void)data; return NULL; }
 void gfx_SetFontSpacing(const uint8_t *spacing) { gx.font_spacing = spacing; }
 uint8_t gfx_SetFontHeight(uint8_t height) { uint8_t old = gx.text_height; gx.text_height = height; return old; }
 void gfx_SetMonospaceFont(uint8_t spacing) { gx.text_mono = spacing; }
 
-unsigned int gfx_GetStringWidth(const char *string)
+/* Read a character of the built-in font, by drawing it in a corner. */
+static void builtin_glyph(uint8_t c, uint8_t rows[8])
+{
+    uint16_t saved[64], *corner = fb();
+    char s[2] = { (char)c, 0 };
+    for (int y = 0; y < 8; y++) {
+        memcpy(saved + 8 * y, corner + GFX_LCD_WIDTH * y, 16);
+        memset(corner + GFX_LCD_WIDTH * y, 0, 16);
+    }
+    if (c) gx.api->draw_text(0, 0, s, 0xFFFF, 1);
+    for (int y = 0; y < 8; y++) {
+        uint16_t *row = corner + GFX_LCD_WIDTH * y;
+        rows[y] = 0;
+        for (int x = 0; x < 8; x++) if (row[x]) rows[y] |= (uint8_t)(0x80 >> x);
+        memcpy(row, saved + 8 * y, 16);
+    }
+}
+
+static const uint8_t *glyph(uint8_t c, uint8_t rows[8])
+{
+    if (gx.font_data) return gx.font_data + 8 * c;
+    builtin_glyph(c, rows);
+    return rows;
+}
+
+uint8_t *gfx_SetCharData(uint8_t index, const uint8_t *data)
 {
     ensure();
-    if (!string) return 0;
-    int scale = gx.text_sx;
-    return gx.api->text_width ? gx.api->text_width(string, scale) : (unsigned int)(strlen(string) * 8 * scale);
+    if (!gx.own_font || gx.font_data != gx.own_font) {
+        /* Fonts can be constants, so change a copy. */
+        uint8_t *font = gx.own_font ? gx.own_font : malloc(8 * 256);
+        if (!font) return NULL;
+        if (gx.font_data) memcpy(font, gx.font_data, 8 * 256);
+        else for (unsigned c = 0; c < 256; c++) builtin_glyph((uint8_t)c, font + 8 * c);
+        gx.font_data = gx.own_font = font;
+    }
+    uint8_t *character = gx.own_font + 8 * index;
+    if (!data) return character;
+    memcpy(character, data, 8);
+    return character + 8;
 }
 
 unsigned int gfx_GetCharWidth(const char c)
 {
     char s[2] = { c, 0 };
-    return gfx_GetStringWidth(s);
+    unsigned width = 8;
+    ensure();
+    if (gx.text_mono) width = gx.text_mono;
+    else if (gx.font_spacing) width = gx.font_spacing[(uint8_t)c];
+    else if (gx.api->text_width) width = gx.api->text_width(s, 1);
+    return width * gx.text_sx;
+}
+
+unsigned int gfx_GetStringWidth(const char *string)
+{
+    unsigned width = 0;
+    while (string && *string) width += gfx_GetCharWidth(*string++);
+    return width;
 }
 
 static void print_text(const char *s)
 {
+    uint8_t rows[8];
     ensure();
     if (!s) return;
-    int scale = (gx.text_sx + gx.text_sy) / 2;
-    if (scale < 1) scale = 1;
-    if (gx.text_bg != gx.text_transp) {
-        unsigned w = gfx_GetStringWidth(s);
-        fill_span(gx.text_x, gx.text_y, (int)w, rgb565(gx.text_bg), gx.text_clip);
+    int opaque = gx.text_bg != gx.text_transp, visible = gx.text_fg != gx.text_transp;
+    uint16_t fg = rgb565(gx.text_fg), bg = rgb565(gx.text_bg);
+
+    if (!gx.font_data && !gx.font_spacing && !gx.text_mono && !gx.text_clip &&
+        gx.text_sx == gx.text_sy && gx.text_height == 8) {
+        int width = (int)gfx_GetStringWidth(s);
+        for (int y = 0; opaque && y < 8 * gx.text_sy; y++)
+            fill_span(gx.text_x, gx.text_y + y, width, bg, 0);
+        if (visible) gx.api->draw_text(gx.text_x, gx.text_y, s, fg, gx.text_sx);
+        gx.text_x += width;
+        return;
     }
-    if (gx.api->draw_text)
-        gx.api->draw_text(gx.text_x, gx.text_y, s, rgb565(gx.text_fg), scale);
-    gx.text_x += (int)gfx_GetStringWidth(s);
+    for (; *s; s++) {
+        const uint8_t *data = glyph((uint8_t)*s, rows);
+        int width = (int)gfx_GetCharWidth(*s);
+        for (int y = 0; y < gx.text_height * gx.text_sy; y++) {
+            unsigned bits = data[y / gx.text_sy];
+            if (opaque) fill_span(gx.text_x, gx.text_y + y, width, bg, gx.text_clip);
+            for (int x = 0; visible && x < 8 && x * gx.text_sx < width; x++)
+                if (bits & (0x80u >> x))
+                    fill_span(gx.text_x + x * gx.text_sx, gx.text_y + y, gx.text_sx, fg, gx.text_clip);
+        }
+        gx.text_x += width;
+    }
+}
+
+gfx_sprite_t *gfx_GetSpriteChar(char c)
+{
+    static uint8_t sprite[2 + 64];
+    uint8_t rows[8];
+    ensure();
+    const uint8_t *data = glyph((uint8_t)c, rows);
+    sprite[0] = sprite[1] = 8;
+    for (unsigned i = 0; i < 64; i++)
+        sprite[2 + i] = data[i / 8] & (0x80u >> (i & 7)) ? gx.text_fg : gx.text_bg;
+    return (gfx_sprite_t *)sprite;
 }
 
 void gfx_PrintString(const char *string) { print_text(string); }
@@ -591,4 +684,362 @@ void gfx_PrintInt(int n, uint8_t length)
     } else {
         print_uint((unsigned int)n, length);
     }
+}
+
+/* Everything below works on the clip region, or on the whole screen. */
+typedef struct { int x0, y0, x1, y1; } area_t;
+
+static area_t area(int clip)
+{
+    area_t a = { 0, 0, GFX_LCD_WIDTH, GFX_LCD_HEIGHT };
+    ensure();
+    if (clip) a = (area_t){ gx.xmin, gx.ymin, gx.xmax, gx.ymax };
+    return a;
+}
+
+static void plot(const area_t *a, int x, int y, uint16_t c)
+{
+    if (x >= a->x0 && x < a->x1 && y >= a->y0 && y < a->y1) fb()[y * GFX_LCD_WIDTH + x] = c;
+}
+
+/* The widest x of an ellipse at a height of y, given one that is not too small. */
+static int ellipse_width(int x, int y, long long a2, long long b2)
+{
+    while (x > 0 && b2 * x * (x - 1) + a2 * y * y > a2 * b2) x--;
+    return x;
+}
+
+static void ellipse_impl(int cx, int cy, int a, int b, int filled, int clip)
+{
+    area_t r = area(clip);
+    uint16_t c = rgb565(gx.color);
+    long long a2 = (long long)a * a, b2 = (long long)b * b;
+    for (int y = 0, x = a, next; y <= b; y++, x = next) {
+        next = y == b ? -1 : ellipse_width(x, y + 1, a2, b2);
+        if (filled) {
+            fill_span(cx - x, cy - y, 2 * x + 1, c, clip);
+            if (y) fill_span(cx - x, cy + y, 2 * x + 1, c, clip);
+            continue;
+        }
+        for (int i = next < x ? next + 1 : x; i <= x; i++) {
+            plot(&r, cx - i, cy - y, c); plot(&r, cx + i, cy - y, c);
+            plot(&r, cx - i, cy + y, c); plot(&r, cx + i, cy + y, c);
+        }
+    }
+}
+
+void gfx_Ellipse(int x, int y, uint24_t a, uint24_t b) { ellipse_impl(x, y, (int)a, (int)b, 0, 1); }
+void gfx_Ellipse_NoClip(uint24_t x, uint24_t y, uint8_t a, uint8_t b) { ellipse_impl((int)x, (int)y, a, b, 0, 0); }
+void gfx_FillEllipse(int x, int y, uint24_t a, uint24_t b) { ellipse_impl(x, y, (int)a, (int)b, 1, 1); }
+void gfx_FillEllipse_NoClip(uint24_t x, uint24_t y, uint8_t a, uint8_t b) { ellipse_impl((int)x, (int)y, a, b, 1, 0); }
+
+static void polygon_impl(const int *points, unsigned count, int clip)
+{
+    ensure();
+    for (unsigned i = 0; i < count; i++) {
+        const int *a = points + 2 * i, *b = points + 2 * ((i + 1) % count);
+        line_impl(a[0], a[1], b[0], b[1], clip);
+    }
+}
+
+void gfx_Polygon(const int *points, unsigned num_points) { polygon_impl(points, num_points, 1); }
+void gfx_Polygon_NoClip(const int *points, unsigned num_points) { polygon_impl(points, num_points, 0); }
+
+/* Fill runs of the old color, and remember one point of each run above and below.
+ * Stops early if there is no memory for that. */
+void gfx_FloodFill(uint24_t x, uint8_t y, uint8_t color)
+{
+    area_t r = area(1);
+    uint16_t new = rgb565(color), old;
+    struct point { int16_t x, y; } *stack;
+    size_t count = 0, capacity = 128;
+
+    if ((int)x < r.x0 || (int)x >= r.x1 || y < r.y0 || y >= r.y1) return;
+    old = fb()[y * GFX_LCD_WIDTH + x];
+    if (old == new || !(stack = malloc(capacity * sizeof *stack))) return;
+    stack[count++] = (struct point){ (int16_t)x, y };
+    while (count) {
+        struct point p = stack[--count];
+        uint16_t *row = fb() + p.y * GFX_LCD_WIDTH;
+        int from = p.x, to = p.x;
+        if (row[p.x] != old) continue;
+        while (from > r.x0 && row[from - 1] == old) from--;
+        while (to < r.x1 && row[to] == old) row[to++] = new;
+        for (int i = from; i < p.x; i++) row[i] = new;
+        for (int side = -1; side <= 1; side += 2) {
+            int next = p.y + side;
+            if (next < r.y0 || next >= r.y1) continue;
+            const uint16_t *line = fb() + next * GFX_LCD_WIDTH;
+            for (int i = from; i < to; i++) {
+                if (line[i] != old || (i + 1 < to && line[i + 1] == old)) continue;
+                if (count == capacity) {
+                    struct point *more = realloc(stack, 2 * capacity * sizeof *stack);
+                    if (!more) { free(stack); return; }
+                    stack = more;
+                    capacity *= 2;
+                }
+                stack[count++] = (struct point){ (int16_t)i, (int16_t)next };
+            }
+        }
+    }
+    free(stack);
+}
+
+static void shift(int dx, int dy)
+{
+    area_t r = area(1);
+    int width = r.x1 - r.x0 - abs(dx), height = r.y1 - r.y0 - abs(dy);
+    if (width <= 0 || height <= 0) return;
+    for (int i = 0; i < height; i++) {
+        int y = r.y0 + (dy > 0 ? height - 1 - i : i);
+        uint16_t *from = fb() + (y + (dy < 0 ? -dy : 0)) * GFX_LCD_WIDTH + r.x0 + (dx < 0 ? -dx : 0);
+        uint16_t *to = fb() + (y + (dy > 0 ? dy : 0)) * GFX_LCD_WIDTH + r.x0 + (dx > 0 ? dx : 0);
+        memmove(to, from, (size_t)width * 2);
+    }
+}
+
+void gfx_ShiftDown(uint8_t pixels)   { shift(0, pixels); }
+void gfx_ShiftUp(uint8_t pixels)     { shift(0, -(int)pixels); }
+void gfx_ShiftLeft(uint24_t pixels)  { shift(-(int)pixels, 0); }
+void gfx_ShiftRight(uint24_t pixels) { shift((int)pixels, 0); }
+
+void gfx_CopyRectangle(gfx_location_t src, gfx_location_t dst, uint24_t src_x, uint8_t src_y,
+                       uint24_t dst_x, uint8_t dst_y, uint24_t width, uint8_t height)
+{
+    if (src != dst && src_x == dst_x && src_y == dst_y) {
+        gfx_BlitRectangle(src, src_x, src_y, width, height);
+        return;
+    }
+    ensure();
+    if (src_x + width > GFX_LCD_WIDTH || dst_x + width > GFX_LCD_WIDTH ||
+        src_y + height > GFX_LCD_HEIGHT || dst_y + height > GFX_LCD_HEIGHT) return;
+    for (unsigned i = 0; i < height; i++) {
+        unsigned y = dst_y > src_y ? height - 1u - i : i;
+        memmove(fb() + (dst_y + y) * GFX_LCD_WIDTH + dst_x,
+                fb() + (src_y + y) * GFX_LCD_WIDTH + src_x, width * 2);
+    }
+    if (dst == gfx_screen && src != dst) gfx_BlitLines(gfx_buffer, dst_y, height);
+}
+
+uint16_t gfx_Darken(uint16_t color, uint8_t amount)
+{
+    unsigned r = (color >> 10) & 31, b = color & 31;
+    unsigned g = ((color >> 5) & 31) << 1 | color >> 15;
+    r = (r * amount + 128) >> 8;
+    g = (g * amount + 128) >> 8;
+    b = (b * amount + 128) >> 8;
+    return (uint16_t)((g & 1) << 15 | r << 10 | (g >> 1) << 5 | b);
+}
+
+uint16_t gfx_Lighten(uint16_t color, uint8_t amount)
+{
+    return (uint16_t)~gfx_Darken((uint16_t)~color, amount);
+}
+
+gfx_sprite_t *gfx_RotateSpriteC(const gfx_sprite_t *__restrict in, gfx_sprite_t *__restrict out)
+{
+    unsigned w = in->width, h = in->height;
+    out->width = (uint8_t)h;
+    out->height = (uint8_t)w;
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) out->data[x * h + h - 1 - y] = in->data[y * w + x];
+    return out;
+}
+
+gfx_sprite_t *gfx_RotateSpriteCC(const gfx_sprite_t *__restrict in, gfx_sprite_t *__restrict out)
+{
+    unsigned w = in->width, h = in->height;
+    out->width = (uint8_t)h;
+    out->height = (uint8_t)w;
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) out->data[(w - 1 - x) * h + y] = in->data[y * w + x];
+    return out;
+}
+
+gfx_sprite_t *gfx_RotateSpriteHalf(const gfx_sprite_t *__restrict in, gfx_sprite_t *__restrict out)
+{
+    unsigned size = (unsigned)in->width * in->height;
+    out->width = in->width;
+    out->height = in->height;
+    for (unsigned i = 0; i < size; i++) out->data[size - 1 - i] = in->data[i];
+    return out;
+}
+
+gfx_sprite_t *gfx_ScaleSprite(const gfx_sprite_t *__restrict in, gfx_sprite_t *__restrict out)
+{
+    unsigned w = out->width, h = out->height;
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++)
+            out->data[y * w + x] = in->data[y * in->height / h * in->width + x * in->width / w];
+    return out;
+}
+
+/* 128 times the sine of an angle in 1/256 turns. */
+static int sine(uint8_t angle)
+{
+    static const uint8_t quarter[65] = {
+        0, 3, 6, 9, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 52, 55, 58, 60, 63,
+        66, 68, 71, 74, 76, 79, 81, 84, 86, 88, 91, 93, 95, 97, 99, 101, 103, 105, 106, 108,
+        110, 111, 113, 114, 116, 117, 118, 119, 121, 122, 122, 123, 124, 125, 126, 126, 127,
+        127, 127, 128, 128, 128, 128
+    };
+    unsigned a = angle & 127;
+    int value = quarter[a > 64 ? 128 - a : a];
+    return angle & 128 ? -value : value;
+}
+
+/* Source position in 1/256 pixels for the output pixel (0, 0), and its steps. */
+typedef struct { int size, x, y, cosine, sine; } rotation_t;
+
+static rotation_t rotation(const gfx_sprite_t *sprite, uint8_t angle, uint8_t scale)
+{
+    rotation_t r = { 0 };
+    int size = sprite->width, half = size * scale / 128;
+    if (!scale) return r;
+    r.sine = sine(angle) * 128 / scale;
+    r.cosine = sine((uint8_t)(angle + 64)) * 128 / scale;
+    r.size = size * scale / 64;
+    if (!r.size) r.size = 1;
+    if (r.size > 255) r.size = 255;
+    r.x = size * 128 - half * (r.cosine + r.sine);
+    r.y = size * 128 - half * (r.cosine - r.sine);
+    return r;
+}
+
+/* The source pixel for (x, y), or -1 outside the sprite. */
+static int rotated(const gfx_sprite_t *sprite, const rotation_t *r, int x, int y)
+{
+    int sx = (r->x + x * r->cosine + y * r->sine) >> 8;
+    int sy = (r->y + y * r->cosine - x * r->sine) >> 8;
+    int size = sprite->width;
+    return sx >= 0 && sx < size && sy >= 0 && sy < size ? sprite->data[sy * size + sx] : -1;
+}
+
+gfx_sprite_t *gfx_RotateScaleSprite(const gfx_sprite_t *__restrict in, gfx_sprite_t *__restrict out,
+                                    uint8_t angle, uint8_t scale)
+{
+    rotation_t r = rotation(in, angle, scale);
+    out->width = out->height = (uint8_t)r.size;
+    for (int y = 0; y < r.size; y++)
+        for (int x = 0; x < r.size; x++) {
+            int v = rotated(in, &r, x, y);
+            out->data[y * r.size + x] = v < 0 ? gx.transparent : (uint8_t)v;
+        }
+    return out;
+}
+
+static uint8_t draw_rotated(const gfx_sprite_t *sprite, int x, int y, uint8_t angle, uint8_t scale,
+                            int transparent, int clip)
+{
+    area_t a = area(clip);
+    rotation_t r = rotation(sprite, angle, scale);
+    for (int row = 0; row < r.size; row++)
+        for (int column = 0; column < r.size; column++) {
+            int v = rotated(sprite, &r, column, row);
+            if (v >= 0 && v != transparent) plot(&a, x + column, y + row, rgb565((uint8_t)v));
+        }
+    return (uint8_t)r.size;
+}
+
+uint8_t gfx_RotatedScaledSprite(const gfx_sprite_t *s, int x, int y, uint8_t angle, uint8_t scale)
+{
+    return draw_rotated(s, x, y, angle, scale, -1, 1);
+}
+uint8_t gfx_RotatedScaledSprite_NoClip(const gfx_sprite_t *s, uint24_t x, uint8_t y, uint8_t angle, uint8_t scale)
+{
+    return draw_rotated(s, (int)x, y, angle, scale, -1, 0);
+}
+uint8_t gfx_RotatedScaledTransparentSprite(const gfx_sprite_t *s, int x, int y, uint8_t angle, uint8_t scale)
+{
+    return draw_rotated(s, x, y, angle, scale, gx.transparent, 1);
+}
+uint8_t gfx_RotatedScaledTransparentSprite_NoClip(const gfx_sprite_t *s, uint24_t x, uint8_t y,
+                                                  uint8_t angle, uint8_t scale)
+{
+    return draw_rotated(s, (int)x, y, angle, scale, gx.transparent, 0);
+}
+
+/* A row is runs of transparent and opaque pixels in turn, each with its length,
+ * until the width is reached. Only opaque runs have pixels. */
+static void rlet_impl(const gfx_rletsprite_t *s, int x, int y, int clip)
+{
+    area_t a = area(clip);
+    const uint8_t *data = s->data;
+    if (x >= a.x1 || y >= a.y1 || x <= a.x0 - 256 || y <= a.y0 - 256) return;
+    for (int row = y; row < y + s->height; row++) {
+        for (int left = s->width, at = x; left > 0;) {
+            int run = *data++;
+            left -= run;
+            at += run;
+            if (left <= 0) break;
+            run = *data++;
+            left -= run;
+            for (; run > 0; run--, at++, data++) plot(&a, at, row, rgb565(*data));
+        }
+    }
+}
+
+void gfx_RLETSprite(const gfx_rletsprite_t *sprite, int x, int y) { rlet_impl(sprite, x, y, 1); }
+void gfx_RLETSprite_NoClip(const gfx_rletsprite_t *sprite, uint24_t x, uint8_t y) { rlet_impl(sprite, (int)x, y, 0); }
+
+gfx_sprite_t *gfx_ConvertFromRLETSprite(const gfx_rletsprite_t *in, gfx_sprite_t *out)
+{
+    const uint8_t *data = in->data;
+    uint8_t *to = out->data;
+    out->width = in->width;
+    out->height = in->height;
+    for (unsigned row = 0; row < in->height; row++)
+        for (int left = in->width; left > 0;) {
+            int run = *data++;
+            memset(to, gx.transparent, (size_t)run);
+            to += run;
+            left -= run;
+            if (left <= 0) break;
+            run = *data++;
+            memcpy(to, data, (size_t)run);
+            to += run;
+            data += run;
+            left -= run;
+        }
+    return out;
+}
+
+/* Returns the size; with no output it only counts. */
+static size_t make_rlet(const gfx_sprite_t *in, gfx_rletsprite_t *out)
+{
+    const uint8_t *from = in->data;
+    size_t n = 0;
+    for (unsigned row = 0; row < in->height; row++)
+        for (unsigned left = in->width; left;) {
+            unsigned run = 0;
+            while (run < left && from[run] == gx.transparent) run++;
+            if (out) out->data[n] = (uint8_t)run;
+            n++;
+            from += run;
+            left -= run;
+            if (!left) break;
+            for (run = 0; run < left && from[run] != gx.transparent; run++)
+                if (out) out->data[n + 1 + run] = from[run];
+            if (out) out->data[n] = (uint8_t)run;
+            n += 1 + run;
+            from += run;
+            left -= run;
+        }
+    if (out) {
+        out->width = in->width;
+        out->height = in->height;
+    }
+    return 2 + n;
+}
+
+gfx_rletsprite_t *gfx_ConvertToRLETSprite(const gfx_sprite_t *in, gfx_rletsprite_t *out)
+{
+    make_rlet(in, out);
+    return out;
+}
+
+gfx_rletsprite_t *gfx_ConvertToNewRLETSprite(const gfx_sprite_t *in, void *(*malloc_routine)(size_t))
+{
+    gfx_rletsprite_t *out = malloc_routine(make_rlet(in, NULL));
+    return out ? gfx_ConvertToRLETSprite(in, out) : NULL;
 }

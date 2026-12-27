@@ -80,6 +80,15 @@ void clearerr(FILE *f);
 int remove(const char *name);
 int rename(const char *from, const char *to);
 
+int sscanf(const char *__restrict s, const char *__restrict fmt, ...)
+    __attribute__((format(scanf, 2, 3)));
+int vsscanf(const char *__restrict s, const char *__restrict fmt, va_list ap)
+    __attribute__((format(scanf, 2, 0)));
+int fscanf(FILE *__restrict f, const char *__restrict fmt, ...)
+    __attribute__((format(scanf, 2, 3)));
+int vfscanf(FILE *__restrict f, const char *__restrict fmt, va_list ap)
+    __attribute__((format(scanf, 2, 0)));
+
 #undef EVO_PRINTF_FMT
 
 #ifdef __cplusplus

@@ -31,6 +31,11 @@ long long       strtoll(const char *__restrict s, char **__restrict end, int bas
 unsigned long long strtoull(const char *__restrict s, char **__restrict end,
                             int base);
 
+double      atof(const char *s);
+double      strtod(const char *__restrict s, char **__restrict end);
+float       strtof(const char *__restrict s, char **__restrict end);
+long double strtold(const char *__restrict s, char **__restrict end);
+
 int  rand(void);
 void srand(unsigned seed);
 

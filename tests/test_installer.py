@@ -122,6 +122,18 @@ class InstallerTests(unittest.TestCase):
                     self.doom(calculator, install.remove_doom)
                 self.assertEqual(calculator.log, [])
 
+    def test_appvar_files_are_unpacked(self):
+        def appvar(contents, kind=0x15):
+            var = struct.pack("<H", len(contents)) + contents
+            entry = struct.pack("<HHB8sBBH", 13, len(var), kind, b"LEVELS", 0, 0x80, len(var)) + var
+            return b"**TI83F*\x1a\x0a\x00" + bytes(42) + struct.pack("<H", len(entry)) + entry + b"xx"
+
+        self.assertEqual(install.unpack_appvar(appvar(b"level data")), b"level data")
+        self.assertEqual(install.unpack_appvar(b"plain"), b"plain")
+        for bad in (appvar(b"a program", 5), appvar(b"level data")[:80], b"**TI83F*"):
+            with self.assertRaises(install.InstallError):
+                install.unpack_appvar(bad)
+
     def test_doom_download_is_checked(self):
         def packed(data):
             out = io.BytesIO()

@@ -35,30 +35,34 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   `memrchr`, `stpcpy`, `strcasestr`, `strsep`; ctype; stdlib with
   `strtol`/`strtoll`/`strtoul`/`strtoull`, `lldiv`, `qsort`, `bsearch`, and a
   first-fit `malloc`/`calloc`/`realloc`/`free` heap over the rest of the free RAM;
-  `printf`/`snprintf`/`asprintf` on nanoprintf; `perror`; a 40x24 text
+  `printf`/`snprintf`/`asprintf` on nanoprintf; `sscanf`; `strtod`; `setjmp`; files; `perror`; a 40x24 text
   console; `exit`/`atexit`/`at_quick_exit`/`quick_exit`/C++ destructor
   handling).
 - CE-style compatibility layers:
+  - `tice.h`: the parts of the CE's OS headers that make sense here: `os_GetCSC`,
+    `os_GetKey`, `os_ClrHome`, `os_PutStrFull`, `delay`, `msleep`, `randInt`,
+    `rtc_Time` and similar. There are no OS variables, real numbers, LCD, timer or
+    interrupt registers, and no USB.
   - `keypadc.h`: `kb_Scan`, `kb_ScanGroup`, `kb_AnyKey`, `kb_Data`,
     `kb_IsDown`, key constants, and scanning modes backed by `api->key_down`.
     CE keypad interrupts and the ON key are not available on Evo.
+  - `graphx.h`: the GraphX API on the AppAPI's 320x240 RGB565 surface, with 8bpp
+    sprites and 1555 palettes. There is no 8bpp frame buffer behind it, so
+    `gfx_vram`, `gfx_vbuffer` and palette effects on pixels that are already drawn
+    do not work, and the screen and the buffer are one surface (see
+    `gfx_SetDraw` in the header). `fb_blit8` in `evo_lib.h` draws an 8bpp buffer
+    that you allocate yourself.
+  - `fontlibc.h`: proportional fonts and font packs made with the CE's `convfont`
   - `fileioc.h`: `ti_Open`, `ti_Read`, `ti_Write`, `ti_GetDataPtr`, `ti_Detect` and
     the other AppVar functions, on archive files. Other variable types are not
     available. The differences from the CE are listed in the header.
-  - `graphx.h`: RGB565 implementation of the common GraphX API using the
-    AppAPI 320x240 RGB565 surface. Sprites are CE 8bpp indexed `gfx_sprite_t`
-    images with 1555 palettes and transparency, conversion, sprites, scaled
-    sprites, tiles, clipping, primitives, and text. There is no 8bpp
-    framebuffer behind it (`fb_blit8` in `evo_lib.h` draws one that you
-    allocate yourself), and some advanced GraphX features such as RLET and full custom fonts are not
-    implemented.
   - `math.h`: compact single-precision `libm` with `double` wrappers
     (`sqrt`, trig, inverse trig, `exp`, `log`, `pow`, rounding, `ldexp`,
     `frexp`; double wrappers mostly compute at float precision).
-  - `time.h`: `clock()` in milliseconds from `api->ticks()`, `time()` anchored
-    to the RTC hour/minute (no date), and `difftime()`.
-  - `compression.h`: bounds-checked ZX7 decoder `evo_zx7_decompress()` and the
-    CE-compatible `zx7_Decompress()` entry point.
+  - `time.h`: `clock()` in milliseconds, `time()` from the calculator's time of day,
+    without its date, and the calendar functions
+  - `compression.h`: ZX7, ZX0 and LZ4 decompression with the CE's names, and the
+    bounds-checked `evo_zx7_decompress()`
   - `include/c++/`: minimal freestanding C++ headers (`new`, `cstdint`,
     `cstddef`, `cstdio`, `cstdlib`, `cstring`, `cctype`, `climits`, `cassert`,
     `ctime`, `cmath`, `utility`, `algorithm`) with placement/nothrow new and
@@ -75,7 +79,7 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   (BSD-2-Clause; see `../THIRD_PARTY_NOTICES.md`)
 - `template/app_template.c`: starter app for the direct `app_main(AppAPI *)` API
 
-Limitations: there is no `stdin`, `scanf`, `wchar.h`, C++ STL
+Limitations: there is no `stdin`, `wchar.h`, C++ STL
 containers/streams, or hardware keypad interrupts. `%e` and `%g` use `%f` formatting, and out-of-range float exponents
 print `err`.
 
@@ -137,6 +141,14 @@ for (;;) {
 
 `keys.quit` is set when the user presses 2nd and ON to turn the calculator off.
 
+### Port a CE program
+
+Most programs that use GraphX, `keypadc`, `fileioc` and `fontlibc` build without
+changes. Keep `src/` and replace the makefile with the one above. Run the CE
+toolchain's `convimg`, `convfont` and `convbin` first if the project uses them; their
+C output and `.8xv` files work here. `int` has 32 bits instead of 24, and code that
+writes to CE hardware addresses has to be replaced.
+
 ### Data files
 
 Levels, saved games and other data can be archive files of their own. With the C
@@ -166,7 +178,8 @@ is full. Replaced files keep using space until EVOKER cleans up, which it does
 after an app exits when little space is left. For small saves, the four 256-byte
 slots of `api->save_read` and `api->save_write` are simpler.
 
-Store files from a computer with `FILES` and `make install`, or directly:
+Store files from a computer with `FILES` and `make install`, or directly. `.8xv`
+AppVar files work as well:
 
     python3 ../installer/install.py --file LEVELS=levels.bin
 
