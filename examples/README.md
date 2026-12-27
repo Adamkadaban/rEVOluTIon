@@ -10,13 +10,14 @@ Copy either project and adjust its include path. Set NAME (file stem),
 TITLE (defaults to NAME), DESCRIPTION, and optionally ICON (16 hex digits
 for an 8×8 bitmap). Sources are discovered recursively in `src/`, or
 set `APP_SOURCES = src/main.c src/widget.cpp`. Use CFLAGS and EXTRA_CFLAGS
-for C and C++, CXXFLAGS for C++ only. C++ is freestanding without a
-standard C++ runtime; ordinary `main()` is supported, while direct
+for C and C++, CXXFLAGS for C++ only. Ordinary `main()` is supported in C++, while direct
 `EVO_ENTRY`/`app_main` symbols should use C linkage. USE_LIBC defaults
 to auto when libc sources and crt0.S exist; force 1 for main or 0 for
 app_main. Legacy here refers to the entry signature, not the package.
 
 `examples/files` saves data in the archive with `stdio.h` and `fileioc.h`.
+
+`examples/graphics` uses GraphX and the C++ library.
 
 `examples/large` is a self test of the app loader. It checks code and
 constants in the archive, a 200 KB allocation and archive files.

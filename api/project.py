@@ -44,8 +44,8 @@ def find_objcopy():
     return None
 
 
-def object_symbols(path):
-    """Defined global/weak symbol names from a relocatable ELF object."""
+def object_symbols(path, defined=True):
+    """Global and weak symbols that a relocatable ELF object defines, or only names."""
     elf = evimg.Elf(path.read_bytes(), 1)
     names = set()
     for i, section in enumerate(elf.sections):
@@ -53,7 +53,7 @@ def object_symbols(path):
             continue
         strings = elf.contents(section[6], 3)
         for sym_name, _, _, info, _, shndx in elf.symbols(i):
-            if shndx and (info >> 4):
+            if bool(shndx) == defined and (info >> 4):
                 names.add(elf.string(strings, sym_name).decode("ascii", "replace"))
     return names
 
@@ -91,7 +91,6 @@ def build():
     if mode not in ("auto", "0", "1"):
         sys.exit("USE_LIBC must be auto, 0 or 1")
     heap_min, stack_size = number("HEAP_MIN", "0"), number("STACK_SIZE", hex(evimg.DEFAULT_STACK))
-    flags = evimg.FLAG_DIRECT_SCREEN if env.get("DIRECT_SCREEN", "0") == "1" else 0
 
     cc, ld = build_app.find_cc(), build_app.find_ld()
     extra = shlex.split(env.get("CFLAGS", "")) + shlex.split(env.get("EXTRA_CFLAGS", ""))
@@ -110,6 +109,11 @@ def build():
         for obj, source in zip(objects, sources):
             normalize_cpp_main(obj, source)
     runtime = mode == "1" or mode == "auto" and any("main" in object_symbols(o) for o in objects)
+    direct = env.get("DIRECT_SCREEN", "auto")
+    if direct == "auto":
+        # GraphX has its own images, so it does not need EVOKER's back buffer.
+        direct = str(int(any(name.startswith("gfx_") for o in objects for name in object_symbols(o, False))))
+    flags = evimg.FLAG_DIRECT_SCREEN if direct == "1" else 0
     if runtime:
         libc = [api / "crt0.S", *discover(api / "libc")]
         if any(s.suffix in build_app.CXX_SUFFIXES for s in sources) and build_app.cxx_library(cc):

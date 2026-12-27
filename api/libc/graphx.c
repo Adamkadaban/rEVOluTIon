@@ -1,15 +1,19 @@
-/* RGB565 implementation of the GraphX API. */
+/* The CE's GraphX. Drawing works on palette indexes; the colors are looked up when the
+ * screen is shown. */
 #include <graphx.h>
 #include <evo_runtime.h>
 #include <string.h>
 #include <stdlib.h>
 #include "internal.h"
+#include "../evo_lib.h"
 
 uint16_t gfx_palette[256];
 
 static struct {
     AppAPI *api;
-    uint8_t active, changed;
+    uint8_t active, fresh, calls;
+    int first, end;
+    u32 shown_at, swap_at, swaps;
     uint8_t color, transparent;
     int xmin, ymin, xmax, ymax;
     uint8_t draw;
@@ -20,30 +24,68 @@ static struct {
     uint8_t *own_font;          /* from gfx_SetCharData(), 8 bytes per character */
 } gx;
 
-static inline uint16_t rgb565(uint8_t idx)
+/* As on the CE there are two images of palette indexes. One is the screen and one the
+ * buffer, and gfx_SwapDraw() exchanges their roles. */
+#define SIZE (GFX_LCD_WIDTH * GFX_LCD_HEIGHT)
+typedef uint8_t image_t[GFX_LCD_HEIGHT][GFX_LCD_WIDTH];
+
+static uint8_t vram[2 * SIZE] __attribute__((aligned(4)));
+static uint8_t direct;                  /* the program writes to the screen itself */
+static image_t *drawn = (image_t *)vram, *screen = (image_t *)vram, *buffer = (image_t *)(vram + SIZE);
+
+static inline uint8_t *fb(void) { return &(*drawn)[0][0]; }
+uint8_t *__evo_gfx_pixels(void) { return fb(); }
+
+uint8_t *__evo_gfx_get_vram(void)
 {
-    uint16_t p = gfx_palette[idx];
-    return (uint16_t)(((p & 0x7FE0u) << 1) | ((p >> 15) << 5) | (p & 0x001Fu));
+    direct = 1;
+    return vram;
+}
+image_t *__evo_gfx_get_vbuffer(void)
+{
+    if (drawn == screen) direct = 1;
+    return drawn;
 }
 
-static inline uint16_t *fb(void)
+/* Rows of the screen that changed since they were last shown. */
+static void touch(int first, int end)
 {
-    return (uint16_t *)gx.api->fb;
+    if (first < gx.first) gx.first = first;
+    if (end > gx.end) gx.end = end;
 }
 
+/* Show what changed. A CE shows everything at once; here it happens in functions that
+ * swap, blit, wait or read keys, and now and then while a program draws. */
+static void show_screen(void)
+{
+    static uint16_t shown[256], colors[256];
+    if (!gx.active) return;
+    if (gx.fresh || memcmp(shown, gfx_palette, sizeof shown)) {
+        memcpy(shown, gfx_palette, sizeof shown);
+        for (unsigned i = 0; i < 256; i++) {
+            unsigned c = shown[i];
+            colors[i] = (uint16_t)((c & 0x7FE0) << 1 | c >> 15 << 5 | (c & 0x1F));
+        }
+        touch(0, GFX_LCD_HEIGHT);
+        gx.fresh = 0;
+    }
+    if (direct) touch(0, GFX_LCD_HEIGHT);
+    int first = gx.first, rows = gx.end - first;
+    gx.first = GFX_LCD_HEIGHT;
+    gx.end = 0;
+    gx.shown_at = gx.api->ticks();
+    if (rows <= 0) return;
+    fb_blit8(gx.api, 0, first, GFX_LCD_WIDTH, rows, (*screen)[first], GFX_LCD_WIDTH, colors);
+    evo_present_rows(gx.api, (u32)first, (u32)rows);
+}
+
+/* Every function that draws starts with this. */
 static void ensure(void)
 {
     if (!gx.active) gfx_Begin();
-    gx.changed = 1;
-}
-
-/* CE programs that draw to the screen, not to the buffer, never ask for it to be
- * shown. The functions that wait or read keys do it for them. */
-static void show_screen(void)
-{
-    if (!gx.active || !gx.changed || gx.draw != gfx_screen) return;
-    gx.changed = 0;
-    gx.api->present();
+    if (drawn != screen) return;
+    if (!(++gx.calls & 63) && gx.api->ticks() - gx.shown_at > 40) show_screen();
+    touch(0, GFX_LCD_HEIGHT);
 }
 
 static void default_palette(void)
@@ -63,7 +105,12 @@ void gfx_Begin(void)
     gx.color = 0;
     gx.transparent = 0;
     gx.xmin = 0; gx.ymin = 0; gx.xmax = GFX_LCD_WIDTH; gx.ymax = GFX_LCD_HEIGHT;
-    gx.draw = gfx_screen;
+    screen = (image_t *)vram;
+    buffer = (image_t *)(vram + SIZE);
+    memset(vram, 255, sizeof vram);
+    direct = 0;
+    gx.fresh = 1;
+    gfx_SetDraw(gfx_screen);
     gx.text_fg = 0; gx.text_bg = 255; gx.text_transp = 255;
     gx.text_sx = 1; gx.text_sy = 1; gx.text_clip = 0;
     gx.text_x = 0; gx.text_y = 0;
@@ -74,8 +121,11 @@ void gfx_Begin(void)
 
 void gfx_End(void)
 {
+    if (!gx.active) return;
     show_screen();
     gx.active = 0;
+    gx.api->clear(0xFFFF);
+    gx.api->present();
 }
 
 void gfx_SetDefaultPalette(gfx_mode_t mode)
@@ -107,7 +157,7 @@ uint8_t gfx_SetTransparentColor(uint8_t index)
     return old;
 }
 
-static void fill_span(int x, int y, int w, uint16_t c, int use_clip)
+static void fill_span(int x, int y, int w, uint8_t c, int use_clip)
 {
     if (w <= 0) return;
     int x0 = x, x1 = x + w;
@@ -123,87 +173,79 @@ static void fill_span(int x, int y, int w, uint16_t c, int use_clip)
     if (y0 < 0) y0 = 0;
     if (y1 > GFX_LCD_HEIGHT) y1 = GFX_LCD_HEIGHT;
     if (x0 >= x1 || y0 >= y1) return;
-    uint16_t *p = fb();
+    uint8_t *p = fb();
     for (int yy = y0; yy < y1; yy++) {
-        uint16_t *row = p + yy * GFX_LCD_WIDTH;
-        for (int xx = x0; xx < x1; xx++) row[xx] = c;
+        memset(p + yy * GFX_LCD_WIDTH + x0, c, (size_t)(x1 - x0));
     }
 }
 
 void __evo_gfx_span(int x, int y, int width, uint8_t color)
 {
     ensure();
-    fill_span(x, y, width, rgb565(color), 0);
+    fill_span(x, y, width, color, 0);
 }
 
 void gfx_FillScreen(uint8_t index)
 {
     ensure();
-    uint16_t c = rgb565(index);
-    uint16_t *p = fb();
-    for (int i = 0; i < GFX_LCD_WIDTH * GFX_LCD_HEIGHT; i++) p[i] = c;
+    memset(fb(), index, SIZE);
 }
 
 void gfx_ZeroScreen(void)
 {
     ensure();
-    uint16_t *p = fb();
-    for (int i = 0; i < GFX_LCD_WIDTH * GFX_LCD_HEIGHT; i++) p[i] = rgb565(0);
+    memset(fb(), 0, SIZE);
 }
 
 void gfx_SetPixel(uint24_t x, uint8_t y)
 {
     ensure();
     if (x >= GFX_LCD_WIDTH || y >= GFX_LCD_HEIGHT) return;
-    fb()[y * GFX_LCD_WIDTH + x] = rgb565(gx.color);
+    fb()[y * GFX_LCD_WIDTH + x] = gx.color;
 }
 
 uint8_t gfx_GetPixel(uint24_t x, uint8_t y)
 {
-    ensure();
-    if (x >= GFX_LCD_WIDTH || y >= GFX_LCD_HEIGHT) return 0;
-    uint16_t c = fb()[y * GFX_LCD_WIDTH + x];
-    for (unsigned i = 0; i < 256; i++) if (rgb565((uint8_t)i) == c) return (uint8_t)i;
-    return 0;
+    return x < GFX_LCD_WIDTH && y < GFX_LCD_HEIGHT ? (*drawn)[y][x] : 0;
 }
 
 void gfx_FillRectangle(int x, int y, int w, int h)
 {
     ensure();
-    fill_span(x, y, w, rgb565(gx.color), 1);
-    for (int yy = y + 1; yy < y + h; yy++) fill_span(x, yy, w, rgb565(gx.color), 1);
+    fill_span(x, y, w, gx.color, 1);
+    for (int yy = y + 1; yy < y + h; yy++) fill_span(x, yy, w, gx.color, 1);
 }
 
 void gfx_FillRectangle_NoClip(uint24_t x, uint8_t y, uint24_t w, uint8_t h)
 {
     ensure();
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     for (int yy = 0; yy < (int)h; yy++) fill_span((int)x, (int)y + yy, (int)w, c, 0);
 }
 
 void gfx_HorizLine(int x, int y, int len)
 {
     ensure();
-    fill_span(x, y, len, rgb565(gx.color), 1);
+    fill_span(x, y, len, gx.color, 1);
 }
 
 void gfx_HorizLine_NoClip(uint24_t x, uint8_t y, uint24_t len)
 {
     ensure();
-    fill_span((int)x, (int)y, (int)len, rgb565(gx.color), 0);
+    fill_span((int)x, (int)y, (int)len, gx.color, 0);
 }
 
 void gfx_VertLine(int x, int y, int len)
 {
     ensure();
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     for (int yy = y; yy < y + len; yy++) fill_span(x, yy, 1, c, 1);
 }
 
 void gfx_VertLine_NoClip(uint24_t x, uint8_t y, uint24_t len)
 {
     ensure();
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     for (unsigned yy = 0; yy < len; yy++) fill_span((int)x, (int)y + (int)yy, 1, c, 0);
 }
 
@@ -230,7 +272,7 @@ static void line_impl(int x0, int y0, int x1, int y1, int use_clip)
     int dy = y1 - y0, sy = dy < 0 ? -1 : 1;
     if (dy < 0) dy = -dy;
     int err = (dx > dy ? dx : -dy) / 2;
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     for (;;) {
         int inside = x0 >= 0 && x0 < GFX_LCD_WIDTH && y0 >= 0 && y0 < GFX_LCD_HEIGHT;
         if (use_clip) inside = inside && x0 >= gx.xmin && x0 < gx.xmax &&
@@ -256,7 +298,7 @@ void gfx_Line_NoClip(uint24_t x0, uint8_t y0, uint24_t x1, uint8_t y1)
 static void circle_impl(int cx, int cy, int r, int filled, int use_clip)
 {
     ensure();
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     int px = 0, py = r, d = 3 - 2 * r;
     while (py >= px) {
         if (filled) {
@@ -304,7 +346,7 @@ static void tri_impl(int x0, int y0, int x1, int y1, int x2, int y2, int use_cli
     if (y0 > y1) { int t = y0; y0 = y1; y1 = t; t = x0; x0 = x1; x1 = t; }
     int total = y2 - y0;
     if (total <= 0) return;
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     /* Scanline using integer edge interpolation, avoiding division by zero. */
     for (int y = y0; y <= y2; y++) {
         int xa, xb;
@@ -350,24 +392,55 @@ bool gfx_GetClipRegion(gfx_region_t *region)
     return region->xmin < region->xmax && region->ymin < region->ymax;
 }
 
-void gfx_SetDraw(uint8_t location) { show_screen(); gx.draw = location; }
+void gfx_SetDraw(uint8_t location)
+{
+    gx.draw = location;
+    drawn = location == gfx_screen ? screen : buffer;
+}
 uint8_t gfx_GetDraw(void) { return gx.draw; }
 void gfx_Wait(void) { }
-void gfx_SwapDraw(void) { ensure(); gx.api->present(); gx.changed = 0; }
-void gfx_Blit(gfx_location_t src) { ensure(); if (src == gfx_buffer) gx.api->present(); }
+
+void gfx_SwapDraw(void)
+{
+    if (!gx.active) gfx_Begin();
+    image_t *next = buffer;
+    buffer = screen;
+    screen = next;
+    gfx_SetDraw(gx.draw);
+    /* The CE swaps at most once per frame, and its games are timed by that. */
+    u32 now = gx.api->ticks(), early = gx.swap_at - now;
+    if (early - 1 < 17) { gx.api->delay_ms(early); now += early; }
+    gx.swap_at = now + 16 + (gx.swaps++ % 3 != 0);
+    touch(0, GFX_LCD_HEIGHT);
+    show_screen();
+}
+
+/* Copy between or within the images, and show it if the screen changed. */
+void gfx_CopyRectangle(gfx_location_t src, gfx_location_t dst, uint24_t src_x, uint8_t src_y,
+                       uint24_t dst_x, uint8_t dst_y, uint24_t width, uint8_t height)
+{
+    if (!gx.active) gfx_Begin();
+    image_t *from = src == gfx_screen ? screen : buffer, *to = dst == gfx_screen ? screen : buffer;
+    if (src_x + width > GFX_LCD_WIDTH || dst_x + width > GFX_LCD_WIDTH ||
+        src_y + height > GFX_LCD_HEIGHT || dst_y + height > GFX_LCD_HEIGHT) return;
+    for (unsigned i = 0; i < height; i++) {
+        unsigned y = dst_y > src_y ? height - 1u - i : i;
+        memmove(&(*to)[dst_y + y][dst_x], &(*from)[src_y + y][src_x], width);
+    }
+    if (dst != gfx_screen) return;
+    touch(dst_y, dst_y + height);
+    show_screen();
+}
+
+void gfx_BlitRectangle(gfx_location_t src, uint24_t x, uint8_t y, uint24_t width, uint8_t height)
+{
+    gfx_CopyRectangle(src, src == gfx_screen ? gfx_buffer : gfx_screen, x, y, x, y, width, height);
+}
 void gfx_BlitLines(gfx_location_t src, uint8_t y_loc, uint8_t num_lines)
 {
-    ensure();
-    if (src == gfx_buffer && gx.api->api_version >= 4u && gx.api->present_rows)
-        gx.api->present_rows(y_loc, num_lines);
-    else if (src == gfx_buffer) gx.api->present();
+    gfx_BlitRectangle(src, 0, y_loc, GFX_LCD_WIDTH, num_lines);
 }
-void gfx_BlitRectangle(gfx_location_t src, uint24_t x, uint8_t y,
-                       uint24_t width, uint8_t height)
-{
-    (void)x; (void)width;
-    gfx_BlitLines(src, y, height);
-}
+void gfx_Blit(gfx_location_t src) { gfx_BlitLines(src, 0, GFX_LCD_HEIGHT); }
 
 gfx_sprite_t *gfx_AllocSprite(uint8_t width, uint8_t height,
                               void *(*malloc_routine)(size_t))
@@ -394,15 +467,15 @@ static void blit_sprite(const gfx_sprite_t *s, int x, int y, int transparent, in
     if (y0 < 0) y0 = 0;
     if (x1 > GFX_LCD_WIDTH) x1 = GFX_LCD_WIDTH;
     if (y1 > GFX_LCD_HEIGHT) y1 = GFX_LCD_HEIGHT;
-    uint16_t *dst = fb();
+    uint8_t *dst = fb();
     for (int yy = y0; yy < y1; yy++) {
         const uint8_t *src = s->data + (yy - y) * w + (x0 - x);
-        uint16_t *row = dst + yy * GFX_LCD_WIDTH;
-        for (int xx = x0; xx < x1; xx++, src++) {
-            uint8_t v = *src;
-            if (transparent >= 0 && v == (uint8_t)transparent) continue;
-            row[xx] = rgb565(v);
+        uint8_t *row = dst + yy * GFX_LCD_WIDTH;
+        if (transparent < 0) {
+            if (x0 < x1) memcpy(row + x0, src, (size_t)(x1 - x0));
+            continue;
         }
+        for (int xx = x0; xx < x1; xx++, src++) if (*src != transparent) row[xx] = *src;
     }
 }
 
@@ -424,7 +497,7 @@ void gfx_ScaledSprite_NoClip(const gfx_sprite_t *sprite, uint24_t x, uint8_t y,
                     int px = (int)x + sx * width_scale + dx;
                     int py = (int)y + sy * height_scale + dy;
                     if (px < GFX_LCD_WIDTH && py < GFX_LCD_HEIGHT)
-                        fb()[py * GFX_LCD_WIDTH + px] = rgb565(v);
+                        fb()[py * GFX_LCD_WIDTH + px] = v;
                 }
         }
 }
@@ -444,7 +517,7 @@ void gfx_ScaledTransparentSprite_NoClip(const gfx_sprite_t *sprite,
                     int px = (int)x + sx * width_scale + dx;
                     int py = (int)y + sy * height_scale + dy;
                     if (px < GFX_LCD_WIDTH && py < GFX_LCD_HEIGHT)
-                        fb()[py * GFX_LCD_WIDTH + px] = rgb565(v);
+                        fb()[py * GFX_LCD_WIDTH + px] = v;
                 }
         }
 }
@@ -545,40 +618,21 @@ void gfx_SetFontSpacing(const uint8_t *spacing) { gx.font_spacing = spacing; }
 uint8_t gfx_SetFontHeight(uint8_t height) { uint8_t old = gx.text_height; gx.text_height = height; return old; }
 void gfx_SetMonospaceFont(uint8_t spacing) { gx.text_mono = spacing; }
 
-/* Read a character of the built-in font, by drawing it in a corner. */
-static void builtin_glyph(uint8_t c, uint8_t rows[8])
+static const uint8_t *glyph(uint8_t c)
 {
-    uint16_t saved[64], *corner = fb();
-    char s[2] = { (char)c, 0 };
-    for (int y = 0; y < 8; y++) {
-        memcpy(saved + 8 * y, corner + GFX_LCD_WIDTH * y, 16);
-        memset(corner + GFX_LCD_WIDTH * y, 0, 16);
-    }
-    if (c) gx.api->draw_text(0, 0, s, 0xFFFF, 1);
-    for (int y = 0; y < 8; y++) {
-        uint16_t *row = corner + GFX_LCD_WIDTH * y;
-        rows[y] = 0;
-        for (int x = 0; x < 8; x++) if (row[x]) rows[y] |= (uint8_t)(0x80 >> x);
-        memcpy(row, saved + 8 * y, 16);
-    }
-}
-
-static const uint8_t *glyph(uint8_t c, uint8_t rows[8])
-{
+    static const uint8_t blank[8];
     if (gx.font_data) return gx.font_data + 8 * c;
-    builtin_glyph(c, rows);
-    return rows;
+    return c >= 32 && c < 127 ? __evo_font[c - 32] : blank;
 }
 
 uint8_t *gfx_SetCharData(uint8_t index, const uint8_t *data)
 {
-    ensure();
+    if (!gx.active) gfx_Begin();
     if (!gx.own_font || gx.font_data != gx.own_font) {
         /* Fonts can be constants, so change a copy. */
         uint8_t *font = gx.own_font ? gx.own_font : malloc(8 * 256);
         if (!font) return NULL;
-        if (gx.font_data) memcpy(font, gx.font_data, 8 * 256);
-        else for (unsigned c = 0; c < 256; c++) builtin_glyph((uint8_t)c, font + 8 * c);
+        for (unsigned c = 0; c < 256; c++) memcpy(font + 8 * c, glyph((uint8_t)c), 8);
         gx.font_data = gx.own_font = font;
     }
     uint8_t *character = gx.own_font + 8 * index;
@@ -589,12 +643,12 @@ uint8_t *gfx_SetCharData(uint8_t index, const uint8_t *data)
 
 unsigned int gfx_GetCharWidth(const char c)
 {
-    char s[2] = { c, 0 };
+    uint8_t code = (uint8_t)c;
     unsigned width = 8;
-    ensure();
+    if (!gx.active) gfx_Begin();
     if (gx.text_mono) width = gx.text_mono;
-    else if (gx.font_spacing) width = gx.font_spacing[(uint8_t)c];
-    else if (gx.api->text_width) width = gx.api->text_width(s, 1);
+    else if (gx.font_spacing) width = gx.font_spacing[code];
+    else if (code >= 32 && code < 127) width = __evo_font_widths[code - 32];
     return width * gx.text_sx;
 }
 
@@ -607,30 +661,17 @@ unsigned int gfx_GetStringWidth(const char *string)
 
 static void print_text(const char *s)
 {
-    uint8_t rows[8];
     ensure();
-    if (!s) return;
     int opaque = gx.text_bg != gx.text_transp, visible = gx.text_fg != gx.text_transp;
-    uint16_t fg = rgb565(gx.text_fg), bg = rgb565(gx.text_bg);
-
-    if (!gx.font_data && !gx.font_spacing && !gx.text_mono && !gx.text_clip &&
-        gx.text_sx == gx.text_sy && gx.text_height == 8) {
-        int width = (int)gfx_GetStringWidth(s);
-        for (int y = 0; opaque && y < 8 * gx.text_sy; y++)
-            fill_span(gx.text_x, gx.text_y + y, width, bg, 0);
-        if (visible) gx.api->draw_text(gx.text_x, gx.text_y, s, fg, gx.text_sx);
-        gx.text_x += width;
-        return;
-    }
-    for (; *s; s++) {
-        const uint8_t *data = glyph((uint8_t)*s, rows);
+    for (; s && *s; s++) {
+        const uint8_t *data = glyph((uint8_t)*s);
         int width = (int)gfx_GetCharWidth(*s);
         for (int y = 0; y < gx.text_height * gx.text_sy; y++) {
             unsigned bits = data[y / gx.text_sy];
-            if (opaque) fill_span(gx.text_x, gx.text_y + y, width, bg, gx.text_clip);
+            if (opaque) fill_span(gx.text_x, gx.text_y + y, width, gx.text_bg, gx.text_clip);
             for (int x = 0; visible && x < 8 && x * gx.text_sx < width; x++)
                 if (bits & (0x80u >> x))
-                    fill_span(gx.text_x + x * gx.text_sx, gx.text_y + y, gx.text_sx, fg, gx.text_clip);
+                    fill_span(gx.text_x + x * gx.text_sx, gx.text_y + y, gx.text_sx, gx.text_fg, gx.text_clip);
         }
         gx.text_x += width;
     }
@@ -639,9 +680,8 @@ static void print_text(const char *s)
 gfx_sprite_t *gfx_GetSpriteChar(char c)
 {
     static uint8_t sprite[2 + 64];
-    uint8_t rows[8];
-    ensure();
-    const uint8_t *data = glyph((uint8_t)c, rows);
+    if (!gx.active) gfx_Begin();
+    const uint8_t *data = glyph((uint8_t)c);
     sprite[0] = sprite[1] = 8;
     for (unsigned i = 0; i < 64; i++)
         sprite[2 + i] = data[i / 8] & (0x80u >> (i & 7)) ? gx.text_fg : gx.text_bg;
@@ -697,7 +737,7 @@ static area_t area(int clip)
     return a;
 }
 
-static void plot(const area_t *a, int x, int y, uint16_t c)
+static void plot(const area_t *a, int x, int y, uint8_t c)
 {
     if (x >= a->x0 && x < a->x1 && y >= a->y0 && y < a->y1) fb()[y * GFX_LCD_WIDTH + x] = c;
 }
@@ -712,7 +752,7 @@ static int ellipse_width(int x, int y, long long a2, long long b2)
 static void ellipse_impl(int cx, int cy, int a, int b, int filled, int clip)
 {
     area_t r = area(clip);
-    uint16_t c = rgb565(gx.color);
+    uint8_t c = gx.color;
     long long a2 = (long long)a * a, b2 = (long long)b * b;
     for (int y = 0, x = a, next; y <= b; y++, x = next) {
         next = y == b ? -1 : ellipse_width(x, y + 1, a2, b2);
@@ -750,7 +790,7 @@ void gfx_Polygon_NoClip(const int *points, unsigned num_points) { polygon_impl(p
 void gfx_FloodFill(uint24_t x, uint8_t y, uint8_t color)
 {
     area_t r = area(1);
-    uint16_t new = rgb565(color), old;
+    uint8_t new = color, old;
     struct point { int16_t x, y; } *stack;
     size_t count = 0, capacity = 128;
 
@@ -760,7 +800,7 @@ void gfx_FloodFill(uint24_t x, uint8_t y, uint8_t color)
     stack[count++] = (struct point){ (int16_t)x, y };
     while (count) {
         struct point p = stack[--count];
-        uint16_t *row = fb() + p.y * GFX_LCD_WIDTH;
+        uint8_t *row = fb() + p.y * GFX_LCD_WIDTH;
         int from = p.x, to = p.x;
         if (row[p.x] != old) continue;
         while (from > r.x0 && row[from - 1] == old) from--;
@@ -769,7 +809,7 @@ void gfx_FloodFill(uint24_t x, uint8_t y, uint8_t color)
         for (int side = -1; side <= 1; side += 2) {
             int next = p.y + side;
             if (next < r.y0 || next >= r.y1) continue;
-            const uint16_t *line = fb() + next * GFX_LCD_WIDTH;
+            const uint8_t *line = fb() + next * GFX_LCD_WIDTH;
             for (int i = from; i < to; i++) {
                 if (line[i] != old || (i + 1 < to && line[i + 1] == old)) continue;
                 if (count == capacity) {
@@ -792,9 +832,9 @@ static void shift(int dx, int dy)
     if (width <= 0 || height <= 0) return;
     for (int i = 0; i < height; i++) {
         int y = r.y0 + (dy > 0 ? height - 1 - i : i);
-        uint16_t *from = fb() + (y + (dy < 0 ? -dy : 0)) * GFX_LCD_WIDTH + r.x0 + (dx < 0 ? -dx : 0);
-        uint16_t *to = fb() + (y + (dy > 0 ? dy : 0)) * GFX_LCD_WIDTH + r.x0 + (dx > 0 ? dx : 0);
-        memmove(to, from, (size_t)width * 2);
+        uint8_t *from = fb() + (y + (dy < 0 ? -dy : 0)) * GFX_LCD_WIDTH + r.x0 + (dx < 0 ? -dx : 0);
+        uint8_t *to = fb() + (y + (dy > 0 ? dy : 0)) * GFX_LCD_WIDTH + r.x0 + (dx > 0 ? dx : 0);
+        memmove(to, from, (size_t)width);
     }
 }
 
@@ -802,24 +842,6 @@ void gfx_ShiftDown(uint8_t pixels)   { shift(0, pixels); }
 void gfx_ShiftUp(uint8_t pixels)     { shift(0, -(int)pixels); }
 void gfx_ShiftLeft(uint24_t pixels)  { shift(-(int)pixels, 0); }
 void gfx_ShiftRight(uint24_t pixels) { shift((int)pixels, 0); }
-
-void gfx_CopyRectangle(gfx_location_t src, gfx_location_t dst, uint24_t src_x, uint8_t src_y,
-                       uint24_t dst_x, uint8_t dst_y, uint24_t width, uint8_t height)
-{
-    if (src != dst && src_x == dst_x && src_y == dst_y) {
-        gfx_BlitRectangle(src, src_x, src_y, width, height);
-        return;
-    }
-    ensure();
-    if (src_x + width > GFX_LCD_WIDTH || dst_x + width > GFX_LCD_WIDTH ||
-        src_y + height > GFX_LCD_HEIGHT || dst_y + height > GFX_LCD_HEIGHT) return;
-    for (unsigned i = 0; i < height; i++) {
-        unsigned y = dst_y > src_y ? height - 1u - i : i;
-        memmove(fb() + (dst_y + y) * GFX_LCD_WIDTH + dst_x,
-                fb() + (src_y + y) * GFX_LCD_WIDTH + src_x, width * 2);
-    }
-    if (dst == gfx_screen && src != dst) gfx_BlitLines(gfx_buffer, dst_y, height);
-}
 
 uint16_t gfx_Darken(uint16_t color, uint8_t amount)
 {
@@ -936,7 +958,7 @@ static uint8_t draw_rotated(const gfx_sprite_t *sprite, int x, int y, uint8_t an
     for (int row = 0; row < r.size; row++)
         for (int column = 0; column < r.size; column++) {
             int v = rotated(sprite, &r, column, row);
-            if (v >= 0 && v != transparent) plot(&a, x + column, y + row, rgb565((uint8_t)v));
+            if (v >= 0 && v != transparent) plot(&a, x + column, y + row, (uint8_t)v);
         }
     return (uint8_t)r.size;
 }
@@ -974,7 +996,7 @@ static void rlet_impl(const gfx_rletsprite_t *s, int x, int y, int clip)
             if (left <= 0) break;
             run = *data++;
             left -= run;
-            for (; run > 0; run--, at++, data++) plot(&a, at, row, rgb565(*data));
+            for (; run > 0; run--, at++, data++) plot(&a, at, row, *data);
         }
     }
 }

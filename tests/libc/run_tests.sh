@@ -21,6 +21,8 @@ host() {
             -I"$API/include" -I"$API" -c "$API/libc/$src.c" -o "$dir/$src.o"
         objs="$objs $dir/$src.o"
     done
+    gcc "$@" -I"$API" -c "$API/libc/font.S" -o "$dir/font.o"
+    objs="$objs $dir/font.o"
     gcc -std=gnu11 -O1 -g -ffreestanding -DEVO_PRINTF_FLOAT=1 "$@" \
         -I"$API/include" -I"$API" -c "$HERE/host_test.c" -o "$dir/test.o"
     nm --defined-only -g $objs "$dir/test.o" |

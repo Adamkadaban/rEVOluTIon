@@ -731,26 +731,20 @@ static void test_keypadc(void)
     CHECK(kb_Data[3] == (1u << 2)); /* no rescan after single */
 }
 
-static unsigned char gfx_text_buf[64];
-static int gfx_text_calls, gfx_text_color, gfx_text_scale, gfx_present_calls;
-static void gfx_draw_text(int x, int y, const char *s, u16 color, int scale)
-{
-    (void)x; (void)y;
-    gfx_text_calls++; gfx_text_color = color; gfx_text_scale = scale;
-    strncpy((char *)gfx_text_buf, s, sizeof gfx_text_buf - 1);
-    gfx_text_buf[sizeof gfx_text_buf - 1] = 0;
-}
+static int gfx_present_calls;
+static u32 gfx_time, gfx_waited;
+static u32 gfx_ticks(void) { return gfx_time; }
+static void gfx_delay(u32 ms) { gfx_time += ms; gfx_waited += ms; }
 static void gfx_present(void) { gfx_present_calls++; }
-static unsigned gfx_text_width(const char *s, int scale)
-{
-    return (unsigned)strlen(s) * 8u * (unsigned)scale;
-}
-
 static u16 expected_color(uint8_t idx)
 {
     uint16_t p = gfx_palette[idx];
     return (u16)(((p & 0x7FE0u) << 1) | ((p >> 15) << 5) | (p & 0x1Fu));
 }
+
+#define drawn (&gfx_vbuffer[0][0])
+
+static void clear_pixels(u16 color) { for (int i = 0; i < 320 * 240; i++) pixels[i] = color; }
 
 static void test_graphx(void)
 {
@@ -770,8 +764,9 @@ static void test_graphx(void)
     memset(&api, 0, sizeof api);
     api.fb = pixels;
     api.present = gfx_present;
-    api.draw_text = gfx_draw_text;
-    api.text_width = gfx_text_width;
+    api.ticks = gfx_ticks;
+    api.delay_ms = gfx_delay;
+    api.clear = clear_pixels;
     api.api_version = 5;
     __evo_crt_state.api = &api;
     memset(pixels, 0, sizeof pixels);
@@ -782,38 +777,38 @@ static void test_graphx(void)
     CHECK(gfx_RGBTo1555(255, 255, 255) == 0x7FFF);
     gfx_SetColor(5);
     gfx_FillScreen(5);
-    CHECK(pixels[0] == expected_color(5) && pixels[320 * 240 - 1] == expected_color(5));
+    CHECK(drawn[0] == 5 && drawn[320 * 240 - 1] == 5);
     CHECK(gfx_GetPixel(0, 0) == 5 && gfx_GetPixel(319, 239) == 5);
 
     gfx_SetColor(9);
     gfx_FillScreen(5);
     gfx_FillRectangle(2, 3, 4, 5);
-    CHECK(pixels[3 * 320 + 2] == expected_color(9));
-    CHECK(pixels[7 * 320 + 5] == expected_color(9));
-    CHECK(pixels[8 * 320 + 2] == expected_color(5));
-    CHECK(pixels[3 * 320 + 6] == expected_color(5));
+    CHECK(drawn[3 * 320 + 2] == 9);
+    CHECK(drawn[7 * 320 + 5] == 9);
+    CHECK(drawn[8 * 320 + 2] == 5);
+    CHECK(drawn[3 * 320 + 6] == 5);
 
     /* Sprites, transparency, clipping, flip, and pixel reads. */
     gfx_FillScreen(9);
     gfx_SetTransparentColor(2);
     gfx_TransparentSprite(spr, 1, 1);
-    CHECK(pixels[1 * 320 + 1] == expected_color(1));
-    CHECK(pixels[1 * 320 + 2] == expected_color(9)); /* index 2 transparent */
-    CHECK(pixels[2 * 320 + 1] == expected_color(3));
-    CHECK(pixels[2 * 320 + 2] == expected_color(4));
+    CHECK(drawn[1 * 320 + 1] == 1);
+    CHECK(drawn[1 * 320 + 2] == 9); /* index 2 transparent */
+    CHECK(drawn[2 * 320 + 1] == 3);
+    CHECK(drawn[2 * 320 + 2] == 4);
     gfx_SetTransparentColor(1);
     gfx_Sprite(spr, 319, 239); /* clips to a single pixel */
-    CHECK(pixels[239 * 320 + 319] == expected_color(1));
+    CHECK(drawn[239 * 320 + 319] == 1);
 
     gfx_SetTransparentColor(255);
     gfx_FillScreen(0);
     gfx_SetColor(4);
     gfx_SetClipRegion(2, 2, 5, 5);
     gfx_FillRectangle(0, 0, 10, 10);
-    CHECK(pixels[1 * 320 + 1] == expected_color(0));
-    CHECK(pixels[2 * 320 + 2] == expected_color(4));
-    CHECK(pixels[4 * 320 + 4] == expected_color(4));
-    CHECK(pixels[5 * 320 + 5] == expected_color(0));
+    CHECK(drawn[1 * 320 + 1] == 0);
+    CHECK(drawn[2 * 320 + 2] == 4);
+    CHECK(drawn[4 * 320 + 4] == 4);
+    CHECK(drawn[5 * 320 + 5] == 0);
     { gfx_region_t r = { 0, 0, 100, 100 };
       CHECK(gfx_GetClipRegion(&r) && r.xmin == 2 && r.ymin == 2 &&
             r.xmax == 5 && r.ymax == 5); }
@@ -824,23 +819,23 @@ static void test_graphx(void)
     gfx_SetColor(6);
     gfx_HorizLine(1, 1, 3);
     gfx_VertLine(5, 1, 3);
-    CHECK(pixels[1 * 320 + 1] == expected_color(6) &&
-          pixels[1 * 320 + 4] == expected_color(0) &&
-          pixels[3 * 320 + 5] == expected_color(6));
+    CHECK(drawn[1 * 320 + 1] == 6 &&
+          drawn[1 * 320 + 4] == 0 &&
+          drawn[3 * 320 + 5] == 6);
     gfx_Line(0, 0, 5, 5);
-    CHECK(pixels[5 * 320 + 5] == expected_color(6));
+    CHECK(drawn[5 * 320 + 5] == 6);
     gfx_Circle(10, 10, 3);
-    CHECK(pixels[7 * 320 + 10] == expected_color(6));
+    CHECK(drawn[7 * 320 + 10] == 6);
     gfx_FillTriangle(20, 20, 22, 20, 21, 22);
-    CHECK(pixels[21 * 320 + 21] == expected_color(6));
+    CHECK(drawn[21 * 320 + 21] == 6);
 
     gfx_SetTransparentColor(255);
     gfx_FillScreen(0);
     gfx_ScaledSprite_NoClip(spr, 10, 10, 2, 2);
-    CHECK(pixels[10 * 320 + 10] == expected_color(1));
-    CHECK(pixels[11 * 320 + 11] == expected_color(1));
-    CHECK(pixels[12 * 320 + 10] == expected_color(3));
-    CHECK(pixels[13 * 320 + 13] == expected_color(4));
+    CHECK(drawn[10 * 320 + 10] == 1);
+    CHECK(drawn[11 * 320 + 11] == 1);
+    CHECK(drawn[12 * 320 + 10] == 3);
+    CHECK(drawn[13 * 320 + 13] == 4);
     gfx_FlipSpriteX(spr, spr2);
     CHECK(spr2->data[0] == 2 && spr2->data[1] == 1 && spr2->data[2] == 4 && spr2->data[3] == 3);
     gfx_FlipSpriteY(spr, spr2);
@@ -856,7 +851,7 @@ static void test_graphx(void)
     CHECK(gfx_TilePtrMapped(&tm, 1, 0) == &map[1]);
     gfx_FillScreen(0);
     gfx_Tilemap_NoClip(&tm, 0, 0);
-    CHECK(pixels[0] == expected_color(5) && pixels[3] == expected_color(9));
+    CHECK(drawn[0] == 5 && drawn[3] == 9);
     gfx_SetTile(&tm, 0, 0, 1);
     CHECK(map[0] == 1 && gfx_GetTile(&tm, 0, 0) == 1);
 
@@ -864,12 +859,10 @@ static void test_graphx(void)
     gfx_SetTextBGColor(8);
     gfx_SetTextTransparentColor(255);
     gfx_SetTextScale(1, 1);
-    gfx_text_calls = 0;
     gfx_PrintStringXY("Hi", 20, 30);
-    CHECK(gfx_text_calls == 1 && !strcmp((char *)gfx_text_buf, "Hi"));
-    CHECK(gfx_text_color == expected_color(7));
-    CHECK(gfx_GetTextX() == 36 && gfx_GetTextY() == 30);
-    CHECK(gfx_GetStringWidth("Hi") == 16 && gfx_GetCharWidth('x') == 8);
+    unsigned hi = __evo_font_widths['H' - 32] + __evo_font_widths['i' - 32];
+    CHECK(gfx_GetTextX() == 20 + (int)hi && gfx_GetTextY() == 30);
+    CHECK(gfx_GetStringWidth("Hi") == hi && gfx_GetCharWidth('H') == __evo_font_widths['H' - 32]);
     gfx_SetMonospaceFont(6);
     gfx_SetFontHeight(7);
     gfx_SetFontData(NULL);
@@ -1220,22 +1213,20 @@ static void test_ce_functions(void)
     __evo_crt_state.api = old_api;
 }
 
-static int lit(int x, int y, int color) { return pixels[y * 320 + x] == expected_color((uint8_t)color); }
+static int lit(int x, int y, int color) { return drawn[y * 320 + x] == color; }
 static int count_lit(int color)
 {
     int n = 0;
-    for (int i = 0; i < 320 * 240; i++) n += pixels[i] == expected_color((uint8_t)color);
+    for (int i = 0; i < 320 * 240; i++) n += drawn[i] == color;
     return n;
 }
-/* Every character is a box of 6x8 with its lower right pixel missing. */
-static void box_text(int x, int y, const char *s, u16 color, int scale)
+static int shown(int x, int y, int color) { return pixels[y * 320 + x] == expected_color((uint8_t)color); }
+static int font_bits(char c)
 {
-    for (; *s; s++, x += 6 * scale)
-        for (int i = 0; i < 6 * scale; i++)
-            for (int j = 0; j < 8 * scale; j++)
-                if (i / scale != 5 || j / scale != 7) pixels[(y + j) * 320 + x + i] = color;
+    int n = 0;
+    for (int i = 0; i < 8; i++) n += __builtin_popcount(__evo_font[c - 32][i]);
+    return n;
 }
-static u32 box_width(const char *s, int scale) { return (u32)strlen(s) * 6 * (u32)scale; }
 
 static void test_graphx_more(void)
 {
@@ -1246,21 +1237,72 @@ static void test_graphx_more(void)
     gfx_UninitedRLETSprite(rle, 32);
     AppAPI *old_api = __evo_crt_state.api;
 
-    api.fb = pixels; api.present = count_show; api.draw_text = box_text; api.text_width = box_width; api.api_version = 6;
+    api.fb = pixels; api.present = count_show; api.api_version = 3;
+    api.ticks = gfx_ticks; api.delay_ms = gfx_delay; api.clear = clear_pixels;
     __evo_crt_state.api = &api;
     gfx_Begin();
 
     /* What was drawn to the screen is shown once, and the buffer only on a swap. */
     shows = 0;
-    gfx_FillScreen(0);
+    gfx_FillScreen(7);
+    CHECK(shows == 0);
     __evo_show_screen(); __evo_show_screen();
+    CHECK(shows == 1 && shown(0, 0, 7) && shown(319, 239, 7));
+    gfx_SetDrawBuffer();
+    gfx_FillScreen(9);
+    __evo_show_screen();
+    CHECK(shows == 1 && shown(5, 5, 7));
+    gfx_SwapDraw();
+    CHECK(shows == 2 && shown(5, 5, 9) && gfx_GetPixel(5, 5) == 7);
+    gfx_SetDrawScreen();
+    CHECK(gfx_GetPixel(5, 5) == 9);
+
+    /* A new palette applies to what is on the screen. */
+    gfx_palette[9] = gfx_RGBTo1555(255, 0, 0);
+    __evo_show_screen();
+    CHECK(shows == 3 && pixels[0] == 0xF800);
+    gfx_SetDefaultPalette(gfx_8bpp);
+
+    /* Blits copy between the two and show the rows. */
+    gfx_SetColor(20);
+    gfx_FillRectangle(10, 10, 4, 4);
+    __evo_show_screen();
+    gfx_BlitRectangle(gfx_screen, 10, 10, 2, 2);
+    gfx_SetDrawBuffer();
+    CHECK(gfx_GetPixel(11, 11) == 20 && gfx_GetPixel(12, 11) == 7);
+    gfx_BlitLines(gfx_buffer, 100, 2);
+    CHECK(shown(0, 99, 9) && shown(0, 100, 7) && shown(319, 101, 7) && shown(0, 102, 9));
+    gfx_CopyRectangle(gfx_buffer, gfx_screen, 10, 10, 200, 200, 2, 2);
+    CHECK(shown(200, 200, 20) && shown(201, 201, 20) && shown(202, 200, 9));
+
+    /* Writes through pointers appear as well. */
+    gfx_vbuffer[3][4] = 30;
+    CHECK(gfx_GetPixel(4, 3) == 30 && sizeof gfx_vbuffer == 76800);
+    gfx_SetDrawScreen();
+    gfx_vbuffer[3][5] = 31;
+    __evo_show_screen();
+    CHECK(shown(5, 3, 31) && !shown(4, 3, 30));
+    uint8_t *vram = gfx_vram;
+    CHECK(vram[3 * 320 + 5] + vram[76800 + 3 * 320 + 5] == 31 + 7);
+
+    /* 60 swaps take a second, however fast the program is, and none is delayed after a pause. */
+    gfx_time += 1000;
+    gfx_SwapDraw();
+    u32 started = gfx_time;
+    for (int i = 0; i < 60; i++) gfx_SwapDraw();
+    CHECK(gfx_time - started >= 990 && gfx_time - started <= 1010);
+    gfx_time += 500; gfx_waited = 0;
+    gfx_SwapDraw();
+    CHECK(gfx_waited == 0);
+
+    /* A program that only draws is shown from time to time. */
+    gfx_Begin();
+    gfx_time += 100; shows = 0;
+    for (int i = 0; i < 200; i++) gfx_SetPixel(1, 1);
     CHECK(shows == 1);
     gfx_SetDrawBuffer();
     gfx_FillScreen(0);
-    __evo_show_screen();
-    CHECK(shows == 1);
-    gfx_SwapDraw();
-    CHECK(shows == 2);
+    shows = 2;
 
     /* Rotation in quarters, both ways of doing it. */
     static const uint8_t clockwise[9] = { 7, 0, 1, 0, 5, 2, 0, 0, 3 };
@@ -1281,17 +1323,17 @@ static void test_graphx_more(void)
 
     /* Drawing a rotated sprite does the same as rotating and then drawing it. */
     static uint8_t big_data[2 + 256], turned_data[2 + 33 * 33];
-    static uint16_t expected[320 * 240];
+    static uint8_t expected[320 * 240];
     gfx_sprite_t *big = (gfx_sprite_t *)big_data, *turned = (gfx_sprite_t *)turned_data;
     big->width = big->height = 16;
     for (int i = 0; i < 256; i++) big->data[i] = (uint8_t)(1 + i % 250);
     for (int angle = 0; angle < 256; angle += 7) {
         gfx_FillScreen(0);
         gfx_TransparentSprite(gfx_RotateScaleSprite(big, turned, (uint8_t)angle, 100), 300, -5);
-        memcpy(expected, (const void *)pixels, sizeof expected);
+        memcpy(expected, drawn, sizeof expected);
         gfx_FillScreen(0);
         CHECK(gfx_RotatedScaledTransparentSprite(big, 300, -5, (uint8_t)angle, 100) == 25);
-        CHECK(!memcmp(expected, (const void *)pixels, sizeof expected) && count_lit(0) < 320 * 240);
+        CHECK(!memcmp(expected, drawn, sizeof expected) && count_lit(0) < 320 * 240);
     }
 
     /* Run lengths: a row is transparent, opaque, transparent... */
@@ -1359,11 +1401,15 @@ static void test_graphx_more(void)
     gfx_FillScreen(0);
     gfx_SetTextFGColor(3); gfx_SetTextBGColor(4); gfx_SetTextTransparentColor(255);
     gfx_PrintStringXY("ab", 10, 20);
-    CHECK(count_lit(3) == 2 * 47 && count_lit(4) == 2 && lit(15, 27, 4) && gfx_GetTextX() == 22);
-    CHECK(gfx_GetSpriteChar('a')->data[0] == 3 && gfx_GetSpriteChar('a')->data[7 * 8 + 5] == 4 && lit(0, 0, 0));
+    int width = __evo_font_widths['a' - 32] + __evo_font_widths['b' - 32];
+    CHECK(count_lit(3) == font_bits('a') + font_bits('b') && gfx_GetTextX() == 10 + width);
+    CHECK(count_lit(3) + count_lit(4) == 8 * width && gfx_GetStringWidth("ab") == (unsigned)width);
+    int ink = 0;
+    for (int i = 0; i < 64; i++) ink += gfx_GetSpriteChar('a')->data[i] == 3;
+    CHECK(ink == font_bits('a') && gfx_GetSpriteChar('a')->width == 8);
     gfx_SetTextScale(1, 2);
     gfx_PrintStringXY("a", 100, 100);
-    CHECK(lit(100, 115, 3) && lit(105, 115, 4) && lit(100, 116, 0));
+    CHECK(count_lit(3) == 3 * font_bits('a') + font_bits('b') && lit(100, 115, 4) && lit(100, 116, 0));
     gfx_SetTextScale(1, 1);
     gfx_SetTextBGColor(255);
     uint8_t *after = gfx_SetCharData('b', dot);
@@ -1372,7 +1418,7 @@ static void test_graphx_more(void)
     gfx_PrintStringXY("b", 50, 50);
     CHECK(count_lit(3) == 3 && lit(50, 50, 3) && lit(51, 57, 3));
     gfx_PrintStringXY("a", 60, 50);
-    CHECK(count_lit(3) == 3 + 47);
+    CHECK(count_lit(3) == 3 + font_bits('a'));
     gfx_SetFontData(NULL);
     gfx_SetMonospaceFont(8);
     CHECK(gfx_GetStringWidth("abc") == 24);
@@ -1380,7 +1426,7 @@ static void test_graphx_more(void)
     gfx_SetClipRegion(0, 0, 53, 240);
     gfx_FillScreen(0);
     gfx_PrintStringXY("a", 50, 50);
-    CHECK(count_lit(3) == 3 * 8);
+    CHECK(count_lit(3) > 0 && count_lit(3) < font_bits('a') && lit(53, 53, 0));
 
     /* A font with two characters, 'A' (10 wide) and 'B' (3 wide), 2 pixels high. */
     static const uint8_t font[] = {
@@ -1417,7 +1463,7 @@ static void test_graphx_more(void)
     gfx_SetDrawScreen();
     gfx_FillScreen(1);
     gfx_End();
-    CHECK(shows == 3);
+    CHECK(shows == 4 && pixels[0] == 0xFFFF);
     __evo_show_screen = NULL;
     __evo_crt_state.api = old_api;
 }

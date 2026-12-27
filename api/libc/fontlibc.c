@@ -232,12 +232,13 @@ static void scroll(int down)
     unsigned height = line_height(), bottom = fl.bottom < HEIGHT ? fl.bottom : HEIGHT;
     unsigned right = fl.right < WIDTH ? fl.right : WIDTH;
     if (fl.left >= right || fl.top + 2 * height > bottom) return;
-    u16 *fb = (u16 *)evo_api()->fb;
+    __evo_gfx_span(0, 0, 0, 0);
+    uint8_t *pixels = __evo_gfx_pixels();
     unsigned rows = bottom - fl.top - height;
     for (unsigned i = 0; i < rows; i++) {
         unsigned y = fl.top + (down ? i : rows - 1 - i);
-        memmove(fb + (y + (down ? 0 : height)) * WIDTH + fl.left,
-                fb + (y + (down ? height : 0)) * WIDTH + fl.left, (right - fl.left) * 2);
+        memmove(pixels + (y + (down ? 0 : height)) * WIDTH + fl.left,
+                pixels + (y + (down ? height : 0)) * WIDTH + fl.left, right - fl.left);
     }
 }
 

@@ -46,27 +46,29 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   - `keypadc.h`: `kb_Scan`, `kb_ScanGroup`, `kb_AnyKey`, `kb_Data`,
     `kb_IsDown`, key constants, and scanning modes backed by `api->key_down`.
     CE keypad interrupts and the ON key are not available on Evo.
-  - `graphx.h`: the GraphX API on the AppAPI's 320x240 RGB565 surface, with 8bpp
-    sprites and 1555 palettes. There is no 8bpp frame buffer behind it, so
-    `gfx_vram`, `gfx_vbuffer` and palette effects on pixels that are already drawn
-    do not work, and the screen and the buffer are one surface (see
-    `gfx_SetDraw` in the header). `fb_blit8` in `evo_lib.h` draws an 8bpp buffer
-    that you allocate yourself.
+  - `graphx.h`: the GraphX API with 8bpp palette indexes. As on the CE there is a
+    screen and a buffer, reachable through `gfx_vram` and `gfx_vbuffer`, and palette
+    changes apply to what is already on the screen. The two images use 150 KB of RAM.
+    `gfx_SwapDraw` swaps at most 60 times per second. What is drawn to the screen
+    appears when the program waits or reads keys. While GraphX is active, do not draw
+    with the AppAPI or `printf`.
   - `fontlibc.h`: proportional fonts and font packs made with the CE's `convfont`
   - `fileioc.h`: `ti_Open`, `ti_Read`, `ti_Write`, `ti_GetDataPtr`, `ti_Detect` and
     the other AppVar functions, on archive files. Other variable types are not
     available. The differences from the CE are listed in the header.
-  - `math.h`: compact single-precision `libm` with `double` wrappers
-    (`sqrt`, trig, inverse trig, `exp`, `log`, `pow`, rounding, `ldexp`,
-    `frexp`; double wrappers mostly compute at float precision).
+  - `math.h`: all of C99, with `float` and `double` precision. The CPU has no
+    floating-point unit, so the `float` functions are about six times as fast.
   - `time.h`: `clock()` in milliseconds, `time()` from the calculator's time of day,
     without its date, and the calendar functions
   - `compression.h`: ZX7, ZX0 and LZ4 decompression with the CE's names, and the
     bounds-checked `evo_zx7_decompress()`
-  - `include/c++/`: minimal freestanding C++ headers (`new`, `cstdint`,
-    `cstddef`, `cstdio`, `cstdlib`, `cstring`, `cctype`, `climits`, `cassert`,
-    `ctime`, `cmath`, `utility`, `algorithm`) with placement/nothrow new and
-    `std::` helpers; there are no STL containers or streams yet.
+- C++: programs use the compiler's own library headers with C++17, such as
+  `<vector>`, `<string>`, `<map>`, `<algorithm>`, `<memory>` and `<functional>`.
+  `libcxx/support.cpp` has the functions behind them. Exceptions and RTTI are off, so
+  an error like a bad index in `at()` ends the program with a message. There are no
+  streams, threads or `<regex>`; use `<cstdio>`. If the compiler has no C++ headers
+  (on Debian and Ubuntu, `libstdc++-arm-none-eabi-dev` or, in older releases,
+  `libstdc++-arm-none-eabi-newlib`), the small set in `include/c++/` is used.
 - `project.mk`, `project.py`: Makefile-based project builder
 - `build_app.sh`, `evoker/tools/build_app.py`: build one source file
 - `evoker/tools/evimg.py`: app image checker and ELF conversion
@@ -79,8 +81,8 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   (BSD-2-Clause; see `../THIRD_PARTY_NOTICES.md`)
 - `template/app_template.c`: starter app for the direct `app_main(AppAPI *)` API
 
-Limitations: there is no `stdin`, `wchar.h`, C++ STL
-containers/streams, or hardware keypad interrupts. `%e` and `%g` use `%f` formatting, and out-of-range float exponents
+Limitations: there is no `stdin`, wide character input or output, or hardware keypad
+interrupts. `%e` and `%g` use `%f` formatting, and out-of-range float exponents
 print `err`.
 
 ## Build an app
@@ -113,7 +115,8 @@ The other settings are optional:
 - `STACK_SIZE`: bytes of stack, 16384 by default. EVOKER reports an app that
   overwrote the end of its stack.
 - `DIRECT_SCREEN = 1`: draw on the screen itself, without a back buffer. That
-  leaves 150 KB more RAM, and `api->present()` does nothing.
+  leaves 150 KB more RAM, and `api->present()` does nothing. It is the default for
+  programs that use GraphX, which has its own buffer; `0` turns it off.
 - `FILES`: data files for `make install`, as `NAME=path` (see below)
 - `FILE_NAME`: name of the app file on the calculator, up to 8 letters or digits.
   By default it comes from `NAME`.

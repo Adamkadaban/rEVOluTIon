@@ -28,6 +28,11 @@ void __evo_fatal(const char *message) __attribute__((noreturn));
 /* Draw one character without presenting. */
 void __evo_console_putc(char c);
 /* A horizontal line in a GraphX color, clipped to the screen. */
+/* What GraphX draws on now, 320 bytes per row. */
+unsigned char *__evo_gfx_pixels(void);
+
+extern const unsigned char __evo_font[95][8], __evo_font_widths[95];
+
 void __evo_gfx_span(int x, int y, int width, unsigned char color);
 
 /* Set by gfx_Begin(). Everything that waits or reads keys calls it. */

@@ -1,6 +1,4 @@
-/* RGB565 GraphX-compatible graphics layer for Evo apps.
- * Sprites/palette use CE GraphX 8bpp indexed format; drawing targets the
- * Evo 320x240 RGB565 framebuffer provided by AppAPI. */
+/* The CE's GraphX API: 320x240 pixels of 8-bit palette indexes. */
 #ifndef EVO_GRAPHX_H
 #define EVO_GRAPHX_H
 
@@ -62,9 +60,19 @@ typedef struct gfx_tilemap_t {
     uint24_t x_loc;
 } gfx_tilemap_t;
 
-/* 256 entries in 1555 format (bit 15 = low green bit). */
+/* 256 entries in 1555 format (bit 15 = low green bit). Changes also apply to what is
+ * already on the screen. */
 extern uint16_t gfx_palette[256];
 
+/* Direct access: 320 bytes per row. gfx_vbuffer[y][x] is what the program draws on now.
+ * gfx_vram is the memory of both images. */
+#define gfx_vbuffer (*__evo_gfx_get_vbuffer())
+#define gfx_vram __evo_gfx_get_vram()
+uint8_t (*__evo_gfx_get_vbuffer(void))[GFX_LCD_HEIGHT][GFX_LCD_WIDTH];
+uint8_t *__evo_gfx_get_vram(void);
+
+/* GraphX has the whole screen between these two. AppAPI drawing and printf() would be
+ * overwritten the next time that GraphX shows the screen. */
 void gfx_Begin(void);
 void gfx_End(void);
 
@@ -126,10 +134,9 @@ void gfx_ShiftRight(uint24_t pixels);
 void gfx_SetClipRegion(int xmin, int ymin, int xmax, int ymax);
 bool gfx_GetClipRegion(gfx_region_t *region);
 
-/* The screen cannot be read back: "buffer" and "screen" are one surface, and what
- * is drawn there appears with gfx_SwapDraw(), gfx_Blit*(gfx_buffer), or, after
- * gfx_SetDrawScreen() or gfx_Begin(), when the program reads a key or waits. So
- * the buffer keeps its contents after a swap, and blits from the screen do nothing. */
+/* The screen and the buffer are separate, as on the CE. What is drawn to the screen
+ * appears when the program reads a key or waits, and at least every 40 ms or so if it
+ * keeps drawing. gfx_SwapDraw() swaps at most 60 times per second. */
 void gfx_SetDraw(uint8_t location);
 uint8_t gfx_GetDraw(void);
 void gfx_SwapDraw(void);
@@ -138,7 +145,6 @@ void gfx_Blit(gfx_location_t src);
 void gfx_BlitLines(gfx_location_t src, uint8_t y_loc, uint8_t num_lines);
 void gfx_BlitRectangle(gfx_location_t src, uint24_t x, uint8_t y,
                        uint24_t width, uint8_t height);
-/* Moves pixels if src and dst are the same location. */
 void gfx_CopyRectangle(gfx_location_t src, gfx_location_t dst, uint24_t src_x, uint8_t src_y,
                        uint24_t dst_x, uint8_t dst_y, uint24_t width, uint8_t height);
 #define gfx_BlitArea gfx_BlitRectangle
@@ -259,6 +265,18 @@ void gfx_SetMonospaceFont(uint8_t spacing);
 
 uint16_t gfx_Darken(uint16_t color, uint8_t amount);
 uint16_t gfx_Lighten(uint16_t color, uint8_t amount);
+/* Indexes of the default palette. */
+#define gfx_black  0x00
+#define gfx_red    0xE0
+#define gfx_orange 0xE3
+#define gfx_green  0x03
+#define gfx_blue   0x10
+#define gfx_purple 0x50
+#define gfx_yellow 0xE7
+#define gfx_pink   0xF0
+#define gfx_white  0xFF
+typedef gfx_sprite_t gfx_image_t;
+
 #define gfx_RGBTo1555(r, g, b) \
     ((uint16_t)(((((r) & 255) >> 3) << 10) | ((((g) & 255) >> 3) << 5) | (((b) & 255) >> 3)))
 
