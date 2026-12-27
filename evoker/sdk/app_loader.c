@@ -1,7 +1,7 @@
 /* App loader and archive files, for the resident core.
  *
  * Every app is one archive file. Its name does not matter, only its contents:
- *   "EVAP" | version | image bytes | launcher entry (72 bytes) | EVXA image
+ *   "EVAP" | version | image bytes | launcher entry (72 bytes) | 16x16 icon | EVXA image
  *
  * An app runs its code and constants straight from the archive, as CE flash
  * applications do. Only its data, BSS, heap and stack use RAM: one block of all
@@ -28,7 +28,7 @@
 #define CATALOG_PACKAGE  17u            /* entry word: where the app is */
 
 #define PACKAGE_MAGIC    0x50415645u    /* "EVAP" */
-#define PACKAGE_VERSION  3u
+#define PACKAGE_VERSION  4u
 
 #define EVXA_MAGIC       0x41585645u    /* "EVXA" */
 #define EVXA_HEADER_SIZE 64u
@@ -56,10 +56,11 @@ typedef struct {
 typedef struct {
     u32 magic, version, size;
     u32 catalog[CATALOG_WORDS];
+    u16 icon[16 * 16];
     AppImage image;
 } Package;
 
-#define PACKAGE_HEADER   84u
+#define PACKAGE_HEADER   596u
 
 /* Word indexes in the resolved firmware table (resolver.S FW_OFF_*). */
 enum {
@@ -113,10 +114,11 @@ __asm__(
     "    b.w app_remove_all\n"
     "    b.w api_file_next\n"
     "    b.w api_file_space\n"
+    "    b.w archive_free\n"
     ".thumb_func\n"
     "resident_base:\n"
     "    adr.w r0, loader_table\n"
-    "    movw r1, #0x7280\n"                /* evopack.APP_LOADER_OFF */
+    "    movw r1, #0x1100\n"                /* evopack.APP_LOADER_OFF */
     "    subs r0, r0, r1\n"
     "    bx lr\n"
     /* int app_enter(stack_top, regs): regs = entry, r9, then r0-r3. */
@@ -317,16 +319,30 @@ static void forget_deleted_files(void)
     }
 }
 
+/* Archive bytes in use by nothing: free space, and what a collection gives back. */
+static u32 archive_state(u32 *dead)
+{
+    u32 low = ARCHIVE_END;
+    *dead = 0;
+    for (const Record *r; (r = next_record(&low)) != 0;)
+        if (r->status != ARCHIVE_ACTIVE) *dead += r->length + sizeof(Record);
+    return low - ARCHIVE_BASE;
+}
+
+__attribute__((used)) u32 archive_free(void)
+{
+    u32 dead, space = archive_state(&dead);
+    return space + dead > ARCHIVE_SPARE ? space + dead - ARCHIVE_SPARE : 0;
+}
+
 /* Replaced files leave dead records behind, and file_write must not collect
  * them while the app runs in place. Do it here, once the app has returned and
  * nothing points into the archive any more. */
 static void reclaim_archive(void)
 {
-    u32 low = ARCHIVE_END, dead = 0;
-    for (const Record *r; (r = next_record(&low)) != 0;)
-        if (r->status != ARCHIVE_ACTIVE) dead += r->length + sizeof(Record);
+    u32 dead, space = archive_state(&dead);
     volatile u32 *failed = (volatile u32 *)(resident_base() + ROOM_WANTED_OFF);
-    u32 space = low - ARCHIVE_BASE, wanted = *failed;
+    u32 wanted = *failed;
     u16 key[FILE_NAME_MAX + 2];
     *failed = 0;
     /* A file that did not fit is worth a collection if it fits afterwards. */
@@ -445,13 +461,33 @@ static void settle_keys(void)
     }
 }
 
-/* Run one entry of the launcher's list. The hooks give the back buffer away
+/* Nothing runs from the archive now, so clean up after deleted and replaced files. */
+static void clean_up(u32 released, void (*release)(void), void (*restore)(void))
+{
+    if (*(volatile u32 *)(resident_base() + FILES_GONE_OFF)) {
+        if (!released) release();       /* the back buffer would move, too */
+        forget_deleted_files();
+        released = 1;
+    }
+    if (released) restore();
+    reclaim_archive();
+    app_scan();                         /* apps may have moved or changed */
+    settle_keys();
+}
+
+/* Run one entry of the launcher's list, or with index -1 only clean up, after the
+ * launcher has deleted files. The hooks give the back buffer away
  * and get a new one; without it, api->fb is the OS surface. */
 __attribute__((used)) int app_run(u32 index, void (*release)(void), void (*restore)(void))
 {
     u8 *base = resident_base();
     volatile u32 *active = (volatile u32 *)(base + APP_ACTIVE_OFF);
-    if (*active || index >= api_table()->app_count) return 0;
+    if (*active) return 0;
+    if (index == ~0u) {
+        clean_up(0, release, restore);
+        return 0;
+    }
+    if (index >= api_table()->app_count) return 0;
     const Package *p = (const Package *)
         ((const u32 *)(base + CATALOG_OFF))[index * CATALOG_WORDS + CATALOG_PACKAGE];
     if (p->magic != PACKAGE_MAGIC) return 0;
@@ -468,15 +504,7 @@ __attribute__((used)) int app_run(u32 index, void (*release)(void), void (*resto
     if (direct) release();
     api_table()->clear(0xFFFF);
     int result = run_image(&p->image);
-    if (*(volatile u32 *)(base + FILES_GONE_OFF)) {
-        if (!direct) release();         /* the back buffer would move, too */
-        forget_deleted_files();
-        direct = 1;
-    }
-    if (direct) restore();
-    reclaim_archive();
-    app_scan();                         /* apps may have moved or changed */
-    settle_keys();
+    clean_up(direct, release, restore);
     *active = 0;
     return result;
 }
@@ -529,7 +557,7 @@ __attribute__((used)) const void *api_file_next(u32 *cursor, char *name, u32 *si
     return 0;
 }
 
-/* Doom's files start with a tag. Leave other files with such names alone. */
+/* These files start with a tag. Leave other files with such names alone. */
 static void remove_file(const char *name, u32 tag)
 {
     u16 key[FILE_NAME_MAX + 2];
@@ -538,7 +566,7 @@ static void remove_file(const char *name, u32 tag)
     if (data && size > 4 && !((u32)data & 3) && *(const u32 *)data == tag) delete_listed(key, bytes);
 }
 
-/* Uninstall: delete every app, and the files that Doom keeps in the archive. */
+/* Uninstall: delete every app, EVOKER's settings, and the files that Doom keeps. */
 __attribute__((used)) void app_remove_all(void)
 {
     char name[8];
@@ -551,6 +579,7 @@ __attribute__((used)) void app_remove_all(void)
         delete_listed(key, n);
         end = ARCHIVE_END;
     }
+    remove_file("EVOKERCF", 0x434B5645u);       /* EVKC, launcher.c */
     name[0] = 'D'; name[1] = name[2] = 'O'; name[3] = 'M'; name[5] = 0;
     for (name[4] = 'A'; name[4] <= 'H'; name[4]++) remove_file(name, 0x31445745u);   /* EWD1 */
     name[4] = 'S'; name[6] = 0;

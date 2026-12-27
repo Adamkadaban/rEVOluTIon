@@ -473,28 +473,45 @@ tw_done:
 
 @ RTC wall-clock set (FTRTC011 write registers + COUNTER_LOAD).
 api_set_time:
+    @ The chip counts from its last reset and cannot be set, so keep the difference.
     push    {r4, r5, r6, lr}
     cmp     r0, #24
     bhs     ast_bad
     cmp     r1, #60
     bhs     ast_bad
+    movs    r4, #60
+    mla     r5, r0, r4, r1
     movw    r6, #0x2000
     movt    r6, #0x4010
-    ldr     r4, [r6, #0x0c]
-    movs    r5, #0
-    str     r5, [r6, #0x24]
-    str     r1, [r6, #0x28]
-    str     r0, [r6, #0x2c]
-    str     r4, [r6, #0x30]
-    ldr     r2, [r6, #0x20]
-    orr     r2, r2, #0x40
-    str     r2, [r6, #0x20]
+    ldr     r2, [r6, #8]
+    ldr     r3, [r6, #4]
+    mls     r5, r2, r4, r5
+    subs    r5, r5, r3
+    it      mi
+    addmi   r5, r5, #1440
+    adr.w   r4, rt_clock_shift
+    str     r5, [r4]
     movs    r0, #0
     pop     {r4, r5, r6, pc}
 ast_bad:
     movs    r0, #0
     subs    r0, r0, #1
     pop     {r4, r5, r6, pc}
+
+@ Hour r2 and minute r3 of the chip -> time of day. Clobbers r0, r1.
+clock_shifted:
+    movs    r0, #60
+    mla     r3, r2, r0, r3
+    adr.w   r1, rt_clock_shift
+    ldr     r1, [r1]
+    add     r3, r3, r1
+    movw    r1, #1440
+    cmp     r3, r1
+    it      hs
+    subhs   r3, r3, r1
+    udiv    r2, r3, r0
+    mls     r3, r2, r0, r3
+    bx      lr
 
 @ Only for the launcher: it moves the heap, and a running app's memory with it.
 api_uninstall:

@@ -135,6 +135,8 @@ def pack():
            "--title=" + env.get("TITLE", name), "--desc=" + env.get("DESCRIPTION", "")]
     if env.get("ICON"):
         cmd.append("--icon=" + env["ICON"])
+    if env.get("FILE_PREFIX"):
+        cmd.append("--file-prefix=" + env["FILE_PREFIX"])
     subprocess.run(cmd, check=True)
 
 

@@ -2,7 +2,7 @@
 """Pack an app image into one installable .evapp file.
 
 Usage:
-    python3 evoker/tools/pack_app.py app.bin app.evapp --title "MY APP" --desc "Short description" [--icon HEX]
+    python3 evoker/tools/pack_app.py app.bin app.evapp --title "MY APP" --desc "Short description" [--icon ICON.PNG]
 """
 import argparse
 import sys
@@ -21,10 +21,12 @@ def main() -> int:
     parser.add_argument("output", type=Path, help="output .evapp file")
     parser.add_argument("--title", required=True, help="launcher title")
     parser.add_argument("--desc", default="", help="launcher description")
-    parser.add_argument("--icon", help="8x8 icon as 16 hex digits")
+    parser.add_argument("--icon", help="16x16 PNG file, or an 8x8 icon as 16 hex digits")
+    parser.add_argument("--file-prefix", help="start of the names of the app's data files")
     args = parser.parse_args()
     try:
-        data = evopack.build_app_package(args.binary.read_bytes(), args.title, args.desc, args.icon)
+        data = evopack.build_app_package(args.binary.read_bytes(), args.title, args.desc, args.icon,
+                                         files=args.file_prefix)
     except (OSError, ValueError) as exc:
         print(f"error: {exc}")
         return 1

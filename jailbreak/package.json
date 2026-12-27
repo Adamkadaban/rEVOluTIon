@@ -7,12 +7,12 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "d0bd8ba5cc556d288633a48fd2288b4263f1c3fa0f0e5d0a14ee19055d894b74",
-    "size": 32256
+    "sha256": "58a84d05faa952afaec996d1fa460f6d168b7212f14cca5be28ae10004ed1745",
+    "size": 38016
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "c0252b74359b68e27b77a9aa8a34cb3388b10cdcbf962701b482c591dc25e542",
+    "sha256": "0f065a1984634f1170dd3c157e9bbf7b608f53eb2308d5d3e6dbbf27d3ff4bcf",
     "size": 880
   },
   "assets": {
@@ -35,77 +35,77 @@
       "title": "2048",
       "desc": "Slide and merge",
       "file": "apps/game2048.evapp",
-      "sha256": "6f4516004e71809434b0cd2957824cb340b0af83f031253b4f29140090aa0a1e",
-      "size": 2104
+      "sha256": "106c49a1263c93887d4e6e16c44ce90e57c7799ffe52a64abb82d9535d223c7b",
+      "size": 2616
     },
     {
       "id": "blocks",
       "title": "BLOCKS",
       "desc": "Falling blocks",
       "file": "apps/blocks.evapp",
-      "sha256": "e9821d2da3bf7400625835ffd823661c67ab6b6dc39ea36a4ac27d3f15245415",
-      "size": 5228
+      "sha256": "8e489643cfad439ec80820eee88d46466259434b53c9d22051762bed743b06fa",
+      "size": 5740
     },
     {
       "id": "chess",
       "title": "CHESS",
       "desc": "Chess vs CPU",
       "file": "apps/chess.evapp",
-      "sha256": "b4b13c8912418d5036bedd60a878f0862e21a6d8ea1e84453b82595f5237b31c",
-      "size": 6240
+      "sha256": "d83080912c397b31b2301b9ae30242135e8a81ef599511fcfbd45b2bd43b4627",
+      "size": 6752
     },
     {
       "id": "connect4",
       "title": "CONNECT 4",
       "desc": "Four in a row",
       "file": "apps/connect4.evapp",
-      "sha256": "cfd25a63f119ea461cea16a3fa966a94d7f29aad8c69fe1dc87b851ef46fcd0c",
-      "size": 1880
+      "sha256": "3237a71b7e06aedbda0344abd2a07c49f17d39c8bb35da33727f3ed07a28fbea",
+      "size": 2392
     },
     {
       "id": "fractals",
       "title": "FRACTALS",
       "desc": "Mandelbrot explorer",
       "file": "apps/fractals.evapp",
-      "sha256": "95c1c179e12979fd6dcda923ed9984a01173a9da2d1e5dc9acb01c4909c9be63",
-      "size": 2756
+      "sha256": "0c37b60b9baa6a6c7e891b1b632da8744181f1be931261f184787b01c9a0f00f",
+      "size": 3268
     },
     {
       "id": "life",
       "title": "LIFE",
       "desc": "Conway's Life",
       "file": "apps/life.evapp",
-      "sha256": "5175b6123e1fc24f9ccaf1a3720c3684063d05d6afb0a8317df652d15741ae1c",
-      "size": 1836
+      "sha256": "1df43df52ac93a04f0464774e48f18e180bf8c528310441a36671ef2b06bae3f",
+      "size": 2348
     },
     {
       "id": "mines",
       "title": "MINES",
       "desc": "Minesweeper",
       "file": "apps/mines.evapp",
-      "sha256": "9b5a1dade9182e5bb2fcc2af0609c664f3e6da83edb1e786214a07c65f8bdbb8",
-      "size": 3192
+      "sha256": "bd628649c8abb7448f20061180d111efb456e94afbeee1401718d8c5e53af3a1",
+      "size": 3704
     },
     {
       "id": "pong",
       "title": "PONG",
       "desc": "Paddle duel vs CPU",
       "file": "apps/pong.evapp",
-      "sha256": "49773d1f8c6f56e90d01f8836c6753f6223a5c8ba5c23111d1de1fe0f507c5ce",
-      "size": 2668
+      "sha256": "facce646b2064b5c8943413aa113d290c1a6dc7d2a6b9c0275fc4a24b164ce93",
+      "size": 3180
     },
     {
       "id": "snake",
       "title": "SNAKE",
       "desc": "Arcade classic",
       "file": "apps/snake.evapp",
-      "sha256": "dcb88db5eed1f4d81242c7a27a5a5f3ef3b1b33a93a550d201e3a4e19c404571",
-      "size": 5780
+      "sha256": "58900b28920a7188cc3769cca66ce120fba47ba340933715abf4710fe60268f5",
+      "size": 6292
     }
   ],
   "doom": {
     "file": "apps/doom.evapp",
-    "sha256": "65d214fa445453830b0afe64d3f495a7729a185892a074d8db901b21a3bf6f07",
-    "size": 235512
+    "sha256": "8e26f6992277533ed97b8e507890f3543fec1ae83c5e95eced3f57655b0e1256",
+    "size": 236024
   }
 }

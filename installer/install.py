@@ -949,7 +949,7 @@ def main(argv=None) -> int:
                         help="install one .evapp file or app image without rebuilding EVOKER")
     parser.add_argument("--title", help="launcher title for an app image (default: file name)")
     parser.add_argument("--desc", help="launcher description for an app image")
-    parser.add_argument("--icon", help="8x8 icon as 16 hex digits for an app image")
+    parser.add_argument("--icon", help="16x16 PNG icon for an app image")
     parser.add_argument("--name", help="app name on the calculator (default: from the file name)")
     parser.add_argument("--file", metavar="NAME=PATH", action="append", default=[],
                         help="store a data file for an app; .8xv AppVars work too; can be repeated")

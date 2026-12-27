@@ -1,319 +1,706 @@
+/* EVOKER's app list, file manager and settings. */
 #include "evo_api.h"
 #include "evo_lib.h"
 
-#define VISIBLE 8
-#define ROW_H 24
-#define LIST_Y 29
-
-/* RGB565 palette */
-#define INK       0x0820   /* #0d0506 page background */
-#define PAPER     0x1861   /* #1c0e0b panel background */
-#define COBALT    0xC283   /* #c4501a primary burnt orange */
-#define MINT      0xEBC5   /* #ed782b bright ember accent */
-#define MUTED     0xACB1   /* #a8968c warm muted text */
-#define TILE      0xEEB9   /* #e8d6c8 cream heading / key tile */
-#define RULE      0x4943   /* #4a2a1e warm border */
-
 /* Fixed resident offsets (kept in sync with evoker/tools/evopack.py). */
 #define LAYOUT_API_TABLE_OFF 0xF00
+#define LAYOUT_APP_LOADER_OFF 0x1100
 #define LAYOUT_CATALOG_OFF 0x2580
 #define LAYOUT_CATALOG_ENTRY_SIZE 72
 #define LAYOUT_MAX_APPS 32
 
 typedef struct {
-    char name[16];
+    char title[16];
     char desc[40];
     u8 scale;
-    u8 icon[8];
-    u8 pad[7]; /* used by app_loader.c */
-} AppCatalogEntry;
-typedef char evo_catalog_entry_size_check[
-    (sizeof(AppCatalogEntry) == LAYOUT_CATALOG_ENTRY_SIZE) ? 1 : -1];
+    char files[8];              /* start of the names of the app's data files, or empty */
+    u8 pad[3];
+    u32 package;                /* address in the archive, set by app_loader.c */
+} App;
+typedef char app_size_check[sizeof(App) == LAYOUT_CATALOG_ENTRY_SIZE ? 1 : -1];
 
-static const AppCatalogEntry *app_catalog(AppAPI *api) {
-    const u8 *base = (const u8 *)api - LAYOUT_API_TABLE_OFF;
-    return (const AppCatalogEntry *)(base + LAYOUT_CATALOG_OFF);
-}
+#define PACKAGE_MAGIC 0x50415645u       /* "EVAP" */
+#define PACKAGE_ICON 84                 /* 16x16 RGB565 */
+#define ICON_CLEAR 0xF81F
 
-static int selected = 0;
-static int top = 0;
-static int menu_sel = 0;
+#define OPTIONS_FILE "EVOKERCF"
+#define OPTIONS_MAGIC 0x434B5645u       /* "EVKC", also in app_loader.c */
 
 enum {
-    SCR_LIST = 0,
-    SCR_MENU,
-    SCR_ABOUT,
-    SCR_UNINSTALL,
-    SCR_UNINSTALLED,
+    BAR_H = 24, TABS_Y = 224,
+    ROW_H = 25, VISIBLE = 8,
+    LIST_W = 204, PANE_X = LIST_W + 9, PANE_W = 320 - PANE_X - 7,
+    REPEAT_DELAY_MS = 400, REPEAT_MS = 80,
+    MAX_FILES = 64,
 };
+enum { APPS, FILES, SETUP, TABS };
+enum { THEME, CLOCK, SET_TIME, ABOUT, UNINSTALL, SETTINGS };
+enum { K_PLUS = 10, K_MINUS = 11 };
+enum { APP_DATA, PYTHON, APPVAR };
 
-static int screen = SCR_LIST;
+#define RGB(c) (u16)(((c) >> 8 & 0xF800) | ((c) >> 5 & 0x07E0) | ((c) >> 3 & 0x001F))
+#define WARN RGB(0xC62F2F)
 
-/* Every 640-byte scanline has five 128-byte chunks. Keep a halfword
- * fallback for a direct surface with only RGB565 alignment. */
-static void fill_band(AppAPI *api, int y, int rows, u16 color) {
-    if ((u32)y >= 240 || !rows || (u32)rows > (u32)(240 - y)) return;
-    volatile u16 *p = api->fb + 320 * y;
-    volatile u16 *end = p + 320 * rows;
-#ifdef __thumb__
-    if (!((u32)p & 3) && rows) {
-        u32 pair = color | ((u32)color << 16);
-        __asm__ volatile(
-            "mov r4, %2\n mov r5, %2\n mov r6, %2\n mov r7, %2\n"
-            "1:\n .rept 8\n stmia %0!, {r4-r7}\n .endr\n"
-            "cmp %0, %1\n bne 1b"
-            : "+&r"(p) : "r"(end), "r"(pair) : "r4","r5","r6","r7","memory","cc");
+typedef struct {
+    char name[8];
+    u16 bar, bar_text, page, text, muted, pane, rule, select, accent, key;
+} Theme;
+
+static const Theme THEMES[] = {
+    { "EMBER", RGB(0x0D0506), 0xFFFF, RGB(0x1C0E0B), RGB(0xE8D6C8), RGB(0xA8968C),
+      RGB(0x2A1712), RGB(0x4A2A1E), RGB(0xC4501A), RGB(0xED782B), RGB(0xED782B) },
+    { "OCEAN", RGB(0x06121F), 0xFFFF, RGB(0x0B1F33), RGB(0xDBE9F5), RGB(0x8FA9C0),
+      RGB(0x12304C), RGB(0x1F466B), RGB(0x1F78C8), RGB(0x5FC3FF), RGB(0x5FC3FF) },
+    { "FOREST", RGB(0x07140C), 0xFFFF, RGB(0x0E2417), RGB(0xDCEBDD), RGB(0x93AC97),
+      RGB(0x16361F), RGB(0x235237), RGB(0x2F8A4A), RGB(0x8FDC6A), RGB(0x8FDC6A) },
+    { "PLUM", RGB(0x12091C), 0xFFFF, RGB(0x1F1130), RGB(0xEADFF5), RGB(0xA796BD),
+      RGB(0x2E1B46), RGB(0x432A62), RGB(0x8145C4), RGB(0xD58BFF), RGB(0xD58BFF) },
+    { "SLATE", RGB(0x0C0E11), 0xFFFF, RGB(0x16191D), RGB(0xE4E7EA), RGB(0x979EA6),
+      RGB(0x20252B), RGB(0x323940), RGB(0x4A5561), RGB(0xE8B93C), RGB(0xE8B93C) },
+    { "PAPER", RGB(0x2B3A4A), 0xFFFF, RGB(0xF7F5F0), RGB(0x22282E), RGB(0x555D64),
+      RGB(0xEBE7DE), RGB(0xD5CFC2), RGB(0x2F6FB5), RGB(0xE0762A), RGB(0x9C4A10) },
+};
+enum { THEME_COUNT = sizeof THEMES / sizeof *THEMES };
+
+typedef struct { u32 magic; u8 theme, clock24, pad[2]; } Options;
+typedef struct { char name[9]; u8 kind; u32 size; const App *owner; } File;
+
+static AppAPI *api;
+static const Theme *ui;
+static Options options, stored;
+static int options_ours;                /* no other file has the name */
+static File files[MAX_FILES];
+static int file_count;
+static int tab, asking;                 /* asking: the pane wants a yes or no */
+static int selected[TABS], top[TABS];
+static int minute;                      /* on screen */
+static int time_set;                    /* the clock starts at midnight after a restart */
+static u32 held, held_at;
+
+static App *app(int index)
+{
+    return (App *)((u8 *)api - LAYOUT_API_TABLE_OFF + LAYOUT_CATALOG_OFF) + index;
+}
+
+/* Entry 8 of app_loader.c: free archive bytes, with those of deleted files. */
+#ifndef ARCHIVE_FREE
+#define ARCHIVE_FREE() ((u32 (*)(void)) \
+    ((u32)api - LAYOUT_API_TABLE_OFF + LAYOUT_APP_LOADER_OFF + 4 * 8 + 1))()
+#endif
+
+static int count_of(int which)
+{
+    int apps = (int)api->app_count;
+    return which == APPS ? (apps < LAYOUT_MAX_APPS ? apps : LAYOUT_MAX_APPS)
+         : which == FILES ? file_count : SETTINGS;
+}
+
+/* Text */
+
+static int same(const char *a, const char *b)
+{
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+
+static int before(const char *a, const char *b)
+{
+    while (*a && *a == *b) a++, b++;
+    return *a < *b;
+}
+
+/* `start` has 8 characters, or fewer and a zero. An empty one matches nothing. */
+static int starts_with(const char *name, const char *start)
+{
+    int n = 0;
+    while (n < 8 && start[n] && start[n] == name[n]) n++;
+    return n && (n == 8 || !start[n]);
+}
+
+static char *put(char *out, const char *text)
+{
+    while (*text) *out++ = *text++;
+    *out = 0;
+    return out;
+}
+
+static char *put_number(char *out, u32 value)
+{
+    char digits[12];
+    return put(out, evo_itoa((s32)value, digits));
+}
+
+static char *put_size(char *out, u32 bytes)
+{
+    if (bytes < 1000) return put(put_number(out, bytes), " B");
+    u32 tenths = (bytes * 10 + 1023) / 1024;
+    const char *unit = " KB";
+    if (tenths >= 10000) {
+        tenths = (tenths + 1023) / 1024;
+        unit = " MB";
+    }
+    if (tenths < 100) {
+        out = put(put_number(out, tenths / 10), ".");
+        return put(put_number(out, tenths % 10), unit);
+    }
+    return put(put_number(out, tenths / 10), unit);
+}
+
+static void text_right(int x, int y, const char *text, u16 color)
+{
+    api->draw_text(x - (int)api->text_width(text, 1), y, text, color, 1);
+}
+
+/* Wrap text to the pane. Returns the y below it. */
+static int paragraph(int y, const char *text, u16 color)
+{
+    char line[40];
+    int n = 0, space = 0;
+    for (;; text++) {
+        if (*text && *text != '\n') {
+            if (*text == ' ') space = n;
+            line[n++] = *text;
+            line[n] = 0;
+            if (n < 39 && (int)api->text_width(line, 1) <= PANE_W) continue;
+            if (space) {                /* the last word goes to the next line */
+                text -= n - 1 - space;
+                n = space;
+            } else {
+                text--;
+                n--;
+            }
+        }
+        line[n] = 0;
+        api->draw_text(PANE_X, y, line, color, 1);
+        y += 11;
+        n = space = 0;
+        if (!*text) return y;
+    }
+}
+
+/* Files */
+
+static int is_app(const void *data, u32 size)
+{
+    return size > 4 && !((unsigned long)data & 3) && *(const u32 *)data == PACKAGE_MAGIC;
+}
+
+/* EVOKER needs these to start again after a restart. */
+static int is_hidden(const char *name)
+{
+    return same(name, "EVOSETUP") || same(name, "PY2RAM") || same(name, OPTIONS_FILE) ||
+           (starts_with(name, "EVO") && name[3] && !name[4]);
+}
+
+/* AppVars start with their type, a version, two lengths and their name. Python
+ * programs have a 0 and then 1 or 2 after one more length. */
+static int kind_of(const u8 *data, u32 size)
+{
+    if (size < 16 || data[0] != 0x13 || data[8] > 8 || data[9]) return APP_DATA;
+    u32 at = 12u + data[8] + 3;
+    return at + 2 <= size && !data[at] && (data[at + 1] == 1 || data[at + 1] == 2) ? PYTHON : APPVAR;
+}
+
+/* The app that a data file belongs to: the one with the longest prefix that fits.
+ * If two claim it, neither has it. Python programs and AppVars belong to the user,
+ * whatever their name. */
+static const App *owner(const char *name, const void *data, u32 size)
+{
+    const App *best = 0;
+    int longest = 0;
+    if (kind_of(data, size) != APP_DATA) return 0;
+    for (int i = 0; i < count_of(APPS); i++) {
+        int n = 0;
+        while (n < 8 && app(i)->files[n]) n++;
+        if (n < longest || !starts_with(name, app(i)->files)) continue;
+        best = n == longest ? 0 : app(i);
+        longest = n;
+    }
+    return best;
+}
+
+static void list_files(void)
+{
+    for (int i = 0; i < count_of(APPS); i++) {      /* never trust a file's strings */
+        App *a = app(i);
+        a->title[15] = a->desc[39] = 0;
+        if (a->scale != 2) a->scale = 1;
+    }
+    char name[9];
+    u32 cursor = 0, size;
+    const void *data;
+    file_count = 0;
+    while (file_count < MAX_FILES && (data = api->file_next(&cursor, name, &size)) != 0) {
+        if (is_app(data, size) || is_hidden(name)) continue;
+        int at = file_count++;
+        for (; at && before(name, files[at - 1].name); at--) files[at] = files[at - 1];
+        put(files[at].name, name);
+        files[at].size = size;
+        files[at].kind = (u8)kind_of(data, size);
+        files[at].owner = owner(name, data, size);
+    }
+}
+
+/* Add up an app's own file and its data files, and with `remove` delete them. */
+static u32 app_files(const App *a, u32 *data_size, int *data_count, int remove)
+{
+    char name[9];
+    u32 cursor = 0, size, own = 0;
+    const void *data;
+    *data_size = 0;
+    *data_count = 0;
+    while ((data = api->file_next(&cursor, name, &size)) != 0) {
+        if ((u32)(unsigned long)data == a->package) own = size;
+        else if (!is_app(data, size) && !is_hidden(name) && owner(name, data, size) == a)
+            *data_size += size, ++*data_count;
+        else continue;
+        if (remove) api->file_delete(name);
+    }
+    return own;
+}
+
+/* The loader takes deleted files off the OS's lists and lists the apps again. */
+static void clean_up(void)
+{
+    api->run_app(-1);
+    list_files();
+}
+
+static void load_options(void)
+{
+    u32 size;
+    const Options *saved = api->file_find(OPTIONS_FILE, &size);
+    options.magic = OPTIONS_MAGIC;
+    options.theme = options.clock24 = 0;
+    options_ours = !saved || (size == sizeof *saved && saved->magic == OPTIONS_MAGIC);
+    if (saved && options_ours && saved->theme < THEME_COUNT) {
+        options.theme = saved->theme;
+        options.clock24 = saved->clock24 != 0;
+    }
+    stored = options;
+}
+
+static void save_options(void)
+{
+    if (!options_ours || (options.theme == stored.theme && options.clock24 == stored.clock24)) return;
+    int failed = api->file_write(OPTIONS_FILE, &options, sizeof options);
+    if (failed) {                       /* the archive is full: make room and try again */
+        clean_up();
+        failed = api->file_write(OPTIONS_FILE, &options, sizeof options);
+    }
+    if (!failed) stored = options;
+}
+
+/* Drawing */
+
+static void fill(int x, int y, int w, int h, u16 color)
+{
+    api->fill_rect(x, y, w, h, color);
+}
+
+static const u16 *app_icon(const App *a)
+{
+    return (const u16 *)(unsigned long)(a->package + PACKAGE_ICON);
+}
+
+static void draw_big_icon(int x, int y, const u16 *icon)
+{
+    for (int row = 0; row < 16; row++)
+        for (int column = 0; column < 16; column++, icon++)
+            if (*icon != ICON_CLEAR) fb_fill(api, x + 2 * column, y + 2 * row, 2, 2, *icon);
+}
+
+/* A sheet of paper with a folded corner. */
+static void draw_file_icon(int x, int y, int scale, u16 paper, u16 ink)
+{
+    fill(x + 2 * scale, y, 8 * scale, 16 * scale, paper);
+    fill(x + 10 * scale, y + 4 * scale, 4 * scale, 12 * scale, paper);
+    fill(x + 11 * scale, y + scale, scale, 2 * scale, paper);
+    fill(x + 12 * scale, y + 2 * scale, scale, scale, paper);
+    for (int i = 0; i < 3; i++)
+        fill(x + 4 * scale, y + (6 + 3 * i) * scale, 8 * scale, scale, ink);
+}
+
+static void put_time(char *end)
+{
+    u32 hour, now;
+    api->get_time(&hour, &now);
+    minute = (int)now;
+    end = put_number(end, options.clock24 ? hour : (hour + 11) % 12 + 1);
+    *end++ = ':';
+    if (now < 10) *end++ = '0';
+    end = put_number(end, now);
+    if (!options.clock24) put(end, hour < 12 ? " AM" : " PM");
+}
+
+static void draw_bar(void)
+{
+    char clock[12];
+    fill(0, 0, 320, BAR_H, ui->bar);
+    for (int i = 0; i < 4; i++)
+        fill(9 + (i & 1) * 7, 6 + (i >> 1) * 7, 5, 5, ui->accent);
+    api->draw_text(29, 4, "EVOKER", ui->bar_text, 2);
+    put_time(clock);
+    if (time_set) text_right(312, 8, clock, ui->bar_text);
+}
+
+/* The tabs sit above the F1, F2 and F3 keys, which do nothing during a question. */
+static void draw_tabs(void)
+{
+    static const char NAMES[TABS][6] = { "APPS", "FILES", "SETUP" };
+    char text[24];
+    fill(0, TABS_Y, 320, 16, ui->bar);
+    for (int i = 0; i < TABS && !asking; i++) {
+        int x = i * 64;
+        if (i == tab) {
+            fill(x, TABS_Y, 64, 14, ui->page);
+            fill(x, TABS_Y + 14, 64, 2, ui->accent);
+        }
+        api->draw_text_center(x + 32, TABS_Y + 4, NAMES[i], i == tab ? ui->text : ui->bar_text, 1);
+    }
+    put(put_size(text, ARCHIVE_FREE()), " FREE");
+    text_right(312, TABS_Y + 4, text, ui->bar_text);
+}
+
+static void draw_rows(void)
+{
+    static const char LABELS[SETTINGS][10] = { "THEME", "CLOCK", "SET TIME", "ABOUT", "UNINSTALL" };
+    int count = count_of(tab), current = selected[tab], first = top[tab];
+    fill(0, BAR_H, LIST_W, TABS_Y - BAR_H, ui->page);
+    for (int i = first; i < count && i < first + VISIBLE; i++) {
+        int y = BAR_H + (i - first) * ROW_H, chosen = i == current;
+        u16 color = chosen ? 0xFFFF : ui->text;
+        if (chosen) {
+            fill(0, y, LIST_W, ROW_H, ui->select);
+            fill(0, y, 3, ROW_H, ui->accent);
+        }
+        if (tab == APPS) {
+            const App *a = app(i);
+            api->draw_sprite(10, y + 4, 16, 16, app_icon(a), ICON_CLEAR);
+            api->draw_text(34, y + (ROW_H - 8 * a->scale) / 2, a->title, color, a->scale);
+        } else if (tab == FILES) {
+            draw_file_icon(10, y + 4, 1, chosen ? 0xFFFF : ui->muted, chosen ? ui->select : ui->page);
+            api->draw_text(34, y + 4, files[i].name, color, 2);
+        } else {
+            api->draw_text(12, y + 4, LABELS[i], color, 2);
+        }
+    }
+    if (count > VISIBLE) {
+        int height = TABS_Y - BAR_H, thumb = height * VISIBLE / count;
+        fill(LIST_W - 3, BAR_H, 3, height, ui->rule);
+        fill(LIST_W - 3, BAR_H + (height - thumb) * first / (count - VISIBLE), 3, thumb, ui->accent);
+    }
+}
+
+static void draw_key(int y, const char *key, const char *action)
+{
+    api->draw_text(PANE_X, y, key, ui->key, 1);
+    api->draw_text(PANE_X + 47, y, action, ui->text, 1);
+}
+
+/* The key that confirms is never the one that asked. */
+static void draw_question(const char *title, const char *text, const char *key, const char *yes)
+{
+    fill(LIST_W, BAR_H, 320 - LIST_W, 24, WARN);
+    api->draw_text(PANE_X, BAR_H + 8, title, 0xFFFF, 1);
+    paragraph(BAR_H + 34, text, ui->text);
+    draw_key(194, key, yes);
+    draw_key(208, "CLEAR", "Keep");
+}
+
+static void draw_app(const App *a)
+{
+    char text[96];
+    int count;
+    u32 data, own = app_files(a, &data, &count, 0);
+    if (asking) {
+        char *end = put(text, a->title);
+        if (count) end = put(put_number(put(end, " and "), (u32)count), count > 1 ? " data files" : " data file");
+        end = put_size(put(end, " will be deleted.\n\nFrees "), own + data);
+        put(end, "\n\nThis cannot be undone.");
+        draw_question("DELETE APP?", text, "ENTER", "Delete");
         return;
     }
-#endif
-    while (p != end) {
-        p[0] = color; p[1] = color; p[2] = color; p[3] = color;
-        p[4] = color; p[5] = color; p[6] = color; p[7] = color;
-        p += 8;
+    draw_big_icon(PANE_X, BAR_H + 10, app_icon(a));
+    api->draw_text(PANE_X + 42, BAR_H + 15, "SIZE", ui->muted, 1);
+    put_size(text, own + data);
+    api->draw_text(PANE_X + 42, BAR_H + 27, text, ui->text, 1);
+    int y = paragraph(BAR_H + 54, a->desc, ui->text);
+    if (data) {
+        api->draw_text(PANE_X, y + 8, "App", ui->muted, 1);
+        put_size(text, own);
+        api->draw_text(PANE_X + 42, y + 8, text, ui->text, 1);
+        api->draw_text(PANE_X, y + 20, "Data", ui->muted, 1);
+        put_size(text, data);
+        api->draw_text(PANE_X + 42, y + 20, text, ui->text, 1);
     }
+    draw_key(180, "ENTER", "Run");
+    draw_key(194, "DEL", "Delete");
+    draw_key(208, "CLEAR", "Exit");
 }
 
-static void draw_header(AppAPI *api, const char *title) {
-    fill_band(api, 0, 27, INK);
-    fill_band(api, 27, 2, MINT);
-    for (int i = 0; i < 4; i++)
-        fb_fill(api, 10 + (i % 2) * 7, 7 + (i / 2) * 7, 5, 5, MINT);
-    api->draw_text(32, 5, title, C_WHITE, 2);
+static void draw_file(const File *f)
+{
+    char text[96];
+    const App *a = f->owner;
+    if (asking) {
+        char *end = put(put(text, f->name), " will be deleted.");
+        if (a) end = put(put(put(end, "\n\n"), a->title), " needs it.");
+        end = put_size(put(end, "\n\nFrees "), f->size);
+        put(end, "\n\nThis cannot be undone.");
+        draw_question("DELETE FILE?", text, "ENTER", "Delete");
+        return;
+    }
+    draw_file_icon(PANE_X, BAR_H + 10, 2, ui->muted, ui->pane);
+    api->draw_text(PANE_X + 42, BAR_H + 15, "SIZE", ui->muted, 1);
+    put_size(text, f->size);
+    api->draw_text(PANE_X + 42, BAR_H + 27, text, ui->text, 1);
+    int y = paragraph(BAR_H + 54, f->kind == PYTHON ? "Python program" :
+                      f->kind == APPVAR ? "AppVar" : "App data", ui->text);
+    if (a) {
+        api->draw_text(PANE_X, y + 8, "USED BY", ui->muted, 1);
+        api->draw_text(PANE_X, y + 20, a->title, ui->text, 1);
+    }
+    draw_key(194, "DEL", "Delete");
+    draw_key(208, "CLEAR", "Back");
 }
 
-static void draw_hint(AppAPI *api, int x, const char *key, const char *action) {
-    int w = (int)api->text_width(key, 1) + 6;
-    fb_fill(api, x, 228, w, 11, TILE);
-    api->draw_text(x + 3, 230, key, INK, 1);
-    api->draw_text(x + w + 5, 230, action, TILE, 1);
+static void draw_choice(int y, const char *name, int chosen)
+{
+    if (chosen) fill(LIST_W, y - 3, 3, 13, ui->accent);
+    api->draw_text(PANE_X, y, name, chosen ? ui->text : ui->muted, 1);
 }
 
-static void draw_list_rows(AppAPI *api, int count, int first, int end) {
-    const AppCatalogEntry *apps = app_catalog(api);
-    for (int i = first; i < end; i++) {
-        int idx = top + i;
-        int y = LIST_Y + i * ROW_H;
-        int sel = (idx == selected);
-        fill_band(api, y, ROW_H, sel ? COBALT : PAPER);
-        if (sel) {
-            fb_fill(api, 313, y, 7, ROW_H, PAPER);
-            fb_fill(api, 0, y, 4, ROW_H, MINT);
-        } else {
-            fb_fill(api, 38, y + ROW_H - 1, 265, 1, RULE);
+static void draw_setting(int row)
+{
+    if (row == THEME) {
+        for (int i = 0; i < THEME_COUNT; i++) {
+            int y = BAR_H + 12 + i * 18;
+            draw_choice(y, THEMES[i].name, i == options.theme);
+            fill(288, y - 1, 8, 9, THEMES[i].page);
+            fill(296, y - 1, 8, 9, THEMES[i].select);
+            fill(304, y - 1, 8, 9, THEMES[i].accent);
         }
-        fb_fill(api, 9, y + 2, 20, 20, sel ? C_WHITE : TILE);
-        api->draw_icon(11, y + 4, apps[idx].icon, COBALT, 2);
-        int scale = apps[idx].scale;
-        api->draw_text(38, y + (ROW_H - 8 * scale) / 2,
-                       apps[idx].name, sel ? C_WHITE : TILE, scale);
-        api->draw_text(172, y + 8, apps[idx].desc, sel ? C_WHITE : MUTED, 1);
+        draw_key(208, "< >", "Change");
+    } else if (row == CLOCK) {
+        draw_choice(BAR_H + 12, "12-HOUR", !options.clock24);
+        draw_choice(BAR_H + 30, "24-HOUR", options.clock24);
+        draw_key(208, "< >", "Change");
+    } else if (row == SET_TIME) {
+        char clock[12];
+        put_time(clock);
+        api->draw_text(PANE_X, BAR_H + 12, clock, ui->text, 1);
+        paragraph(BAR_H + 32, "Set it again after a restart: the calculator does not keep it.", ui->muted);
+        draw_key(194, "< >", "Hour");
+        draw_key(208, "- +", "Minute");
+    } else if (row == ABOUT) {
+        api->draw_text(PANE_X, BAR_H + 10, "EVOKER", ui->key, 2);
+        int y = paragraph(BAR_H + 34, "Adam Hassan\n@adamkadaban", ui->text);
+        paragraph(y + 8, "In a list, left and right turn pages, and letter keys jump to a name.\n\n"
+                  "Make your own apps with the EVO SDK.", ui->muted);
+    } else if (asking) {
+        draw_question("UNINSTALL?", "EVOKER, its apps and your scores will be deleted. Other files stay.\n\n"
+                      "This cannot be undone.", "DEL", "Remove");
+    } else {
+        paragraph(BAR_H + 12, "Remove EVOKER, its apps and your scores. Python programs and other files stay.\n\n"
+                  "Restart afterwards to get the original home screen back.", ui->text);
+        draw_key(208, "ENTER", "Next");
     }
-
-    if (count > VISIBLE) {
-        int track_y = LIST_Y + 2;
-        int track_h = VISIBLE * ROW_H - 4;
-        int thumb_h = track_h * VISIBLE / count;
-        if (thumb_h < 10) thumb_h = 10;
-        int thumb_y = track_y + (track_h - thumb_h) * top / (count - VISIBLE);
-        int lo = LIST_Y + first * ROW_H, hi = LIST_Y + end * ROW_H;
-        int a = track_y > lo ? track_y : lo, b = track_y + track_h < hi ? track_y + track_h : hi;
-        fb_fill(api, 316, a, 2, b-a, RULE);
-        a = thumb_y > lo ? thumb_y : lo; b = thumb_y + thumb_h < hi ? thumb_y + thumb_h : hi;
-        fb_fill(api, 315, a, 4, b-a, MINT);
-    }
 }
 
-static void draw_list(AppAPI *api, int count) {
-    if (selected < top) top = selected;
-    if (selected >= top + VISIBLE) top = selected - VISIBLE + 1;
-    int last_top = count > VISIBLE ? count - VISIBLE : 0;
-    if (top > last_top) top = last_top;
-    if (top < 0) top = 0;
-    int rows = count - top < VISIBLE ? count - top : VISIBLE;
-    draw_header(api, "EVOKER");
-    draw_list_rows(api, count, 0, rows);
-    int y = LIST_Y + rows * ROW_H;
-    fill_band(api, y, 223 - y, PAPER);
-    if (!count) api->draw_text_center(160, 112, "NO APPS INSTALLED", MUTED, 1);
-    fill_band(api, 223, 17, INK);
-    if (count) draw_hint(api, 8, "ENTER", "RUN");
-    draw_hint(api, 124, "F1", "MENU");
-    draw_hint(api, 232, "CLEAR", "EXIT");
+static void draw(void)
+{
+    int count = count_of(tab), *current = &selected[tab], *first = &top[tab];
+    ui = &THEMES[options.theme];
+    if (*current >= count) *current = count ? count - 1 : 0;
+    if (*first > count - VISIBLE) *first = count > VISIBLE ? count - VISIBLE : 0;
+    if (*first < 0) *first = 0;
+    if (*current < *first) *first = *current;
+    if (*current >= *first + VISIBLE) *first = *current - VISIBLE + 1;
+    draw_bar();
+    draw_rows();
+    fill(LIST_W, BAR_H, 320 - LIST_W, TABS_Y - BAR_H, count ? ui->pane : ui->page);
+    if (!count) {
+        api->draw_text(12, BAR_H + 12, tab == APPS ? "NO APPS YET" : "NO FILES", ui->text, 2);
+        api->draw_text(12, BAR_H + 36, tab == APPS ? "Add some with the installer on your computer."
+                       : "Data files and Python programs show up here.", ui->muted, 1);
+    } else if (tab == SETUP) draw_setting(*current);
+    else if (tab == APPS) draw_app(app(*current));
+    else draw_file(&files[*current]);
+    draw_tabs();
+    api->present();
 }
 
-static void draw_menu(AppAPI *api) {
-    fill_band(api, LIST_Y, 223 - LIST_Y, PAPER);
-    draw_header(api, "EVOKER");
-    for (int i = 0; i < 2; i++) {
-        int y = LIST_Y + 8 + i * 34;
-        int sel = (i == menu_sel);
-        if (sel) {
-            fb_fill(api, 8, y, 304, 28, COBALT);
-            fb_fill(api, 8, y, 4, 28, MINT);
-        } else {
-            fb_fill(api, 20, y + 27, 284, 1, RULE);
-        }
-        if (i == 0) {
-            api->draw_text(20, y + 2, "ABOUT", sel ? C_WHITE : TILE, 2);
-            api->draw_text(20, y + 19, "CREDITS AND CONTROLS", sel ? C_WHITE : MUTED, 1);
-        } else {
-            api->draw_text(20, y + 2, "UNINSTALL EVOKER", sel ? C_WHITE : TILE, 2);
-            api->draw_text(20, y + 19, api->uninstall ? "REMOVE TILE AND SAVED DATA" : "UNAVAILABLE",
-                           sel ? C_WHITE : MUTED, 1);
-        }
-    }
-    fill_band(api, 223, 17, INK);
-    draw_hint(api, 8, "ENTER", "SELECT");
-    draw_hint(api, 200, "CLEAR", "BACK");
+static void draw_uninstalled(void)
+{
+    api->clear(ui->page);
+    api->draw_text_center(160, 84, "EVOKER IS GONE", ui->text, 2);
+    api->draw_text_center(160, 116, "Restart the calculator to get", ui->muted, 1);
+    api->draw_text_center(160, 128, "the original home screen back.", ui->muted, 1);
+    api->draw_text_center(160, 156, "CLEAR  Exit", ui->accent, 1);
+    api->present();
 }
 
-static void about_row(AppAPI *api, int y, const char *key, const char *action) {
-    fb_fill(api, 16, y, 82, 15, TILE);   /* widest key "F1 / CLEAR" = 69 px + 6 px pads */
-    api->draw_text(22, y + 4, key, INK, 1);
-    api->draw_text(104, y + 4, action, TILE, 1);
-}
+/* Input */
 
-static void draw_about(AppAPI *api) {
-    draw_header(api, "ABOUT");
-    fill_band(api, LIST_Y, 223 - LIST_Y, PAPER);
-    api->draw_text(16, 43, "TI-84 EVO", MINT, 1);
-    api->draw_text(16, 59, "EVOKER", TILE, 3);
-    api->draw_text(16, 89, "BY ADAM HASSAN (@adamkadaban)", MUTED, 1);
-    fb_fill(api, 16, 105, 288, 1, RULE);
-    api->draw_text(16, 115, "LAUNCHER CONTROLS", MINT, 1);
-    about_row(api, 131, "UP / DOWN", "SELECT AN APP");
-    about_row(api, 151, "ENTER", "RUN SELECTED APP");
-    about_row(api, 171, "F1 / CLEAR", "MENU / EXIT");
-    api->draw_text(16, 198, "BUILD YOUR OWN APPS WITH THE EVO SDK", MUTED, 1);
-    fill_band(api, 223, 17, INK);
-    draw_hint(api, 8, "CLEAR", "BACK TO MENU");
-}
-
-static void draw_uninstall(AppAPI *api) {
-    draw_header(api, "UNINSTALL");
-    fill_band(api, LIST_Y, 223 - LIST_Y, PAPER);
-    api->draw_text_center(160, 48, "UNINSTALL EVOKER?", TILE, 2);
-    api->draw_text_center(160, 86, "Removes the home tile, saved", MUTED, 1);
-    api->draw_text_center(160, 102, "data, and archive files.", MUTED, 1);
-    api->draw_text_center(160, 126, "The calculator returns to the", MUTED, 1);
-    api->draw_text_center(160, 142, "stock home screen on restart.", MUTED, 1);
-    api->draw_text_center(160, 178, "THIS CANNOT BE UNDONE", MINT, 1);
-    fill_band(api, 223, 17, INK);
-    draw_hint(api, 8, "ENTER", "UNINSTALL");
-    draw_hint(api, 200, "CLEAR", "BACK");
-}
-
-static void draw_uninstalled(AppAPI *api) {
-    draw_header(api, "EVOKER");
-    fill_band(api, LIST_Y, 223 - LIST_Y, PAPER);
-    api->draw_text_center(160, 72, "EVOKER UNINSTALLED", TILE, 2);
-    api->draw_text_center(160, 104, "Restart the calculator to return", MUTED, 1);
-    api->draw_text_center(160, 120, "to the stock home screen.", MUTED, 1);
-    fill_band(api, 223, 17, INK);
-    draw_hint(api, 8, "CLEAR", "EXIT");
-}
-
-EVO_ENTRY {
-    if (!api || api->api_version < 3) return -1;
-    selected = 0;
-    top = 0;
-    menu_sel = 0;
-    screen = SCR_LIST;
-    int old = -1;
+/* The next key, with repeats while an arrow, + or - is held, or 0 when the minute changes. */
+static int next_key(void)
+{
     for (;;) {
-        /* Check required API pointers before drawing and after a child app returns. */
-        if (!api->fb || !api->draw_text || !api->draw_text_center ||
-            !api->draw_icon || !api->text_width ||
-            !api->present || !api->wait_key || !api->run_app) return -1;
-        int count = (int)api->app_count;
-        if (count > LAYOUT_MAX_APPS) count = LAYOUT_MAX_APPS;
-        if (selected >= count) selected = count ? count - 1 : 0;
-        if (old >= 0 && api->api_version >= 4 && api->present_rows) {
-            /* Only list moves retain the old frame. A viewport change
-             * invalidates all eight rows, including the scroll thumb. */
-            int row, n;
-            if (selected < top || selected >= top + VISIBLE) {
-                top = selected < top ? selected : selected - VISIBLE + 1;
-                row = 0;
-                n = VISIBLE;
-            } else {
-                row = (old < selected ? old : selected) - top;
-                n = 2;
-            }
-            draw_list_rows(api, count, row, row + n);
-            api->present_rows(LIST_Y + row * ROW_H, n * ROW_H);
-        } else {
-            if (screen == SCR_LIST) draw_list(api, count);
-            else if (screen == SCR_MENU) draw_menu(api);
-            else if (screen == SCR_ABOUT) draw_about(api);
-            else if (screen == SCR_UNINSTALL) draw_uninstall(api);
-            else draw_uninstalled(api);
-            api->present();
+        u32 key = api->poll_key(), now = api->ticks(), hour, time;
+        if (key) {
+            held = key;
+            held_at = now + REPEAT_DELAY_MS;
+            return (int)key;
         }
-        old = -1;
-        u16 k;
-wait_again:
-        k = api->wait_key();
+        if (!((held >= K_DOWN && held <= K_UP) || held == K_PLUS || held == K_MINUS) ||
+            !api->key_down((u16)held)) {
+            held = 0;
+        } else if ((s32)(now - held_at) >= 0) {
+            held_at = now + REPEAT_MS;
+            return (int)held;
+        }
+        api->get_time(&hour, &time);
+        if ((int)time != minute) return 0;
+        api->delay_ms(5);
+    }
+}
 
-        if (screen == SCR_LIST) {
-            if (k == K_CLEAR) return 0;
-            if (k == K_F1) { menu_sel = 0; screen = SCR_MENU; continue; }
-            if (k == K_UP) {
-                if (selected == 0) goto wait_again;
-                old = selected;
-                selected--;
-                continue;
-            }
-            if (k == K_DOWN) {
-                if (selected + 1 >= count) goto wait_again;
-                old = selected;
-                selected++;
-                continue;
-            }
-            if (k == K_ENTER) {
-                if (selected >= count) goto wait_again;
-                api->run_app(selected);
-                continue;
-            }
-        } else if (screen == SCR_MENU) {
-            if (k == K_CLEAR) { screen = SCR_LIST; continue; }
-            if (k == K_UP) {
-                if (menu_sel == 0) goto wait_again;
-                menu_sel--;
-                continue;
-            }
-            if (k == K_DOWN) {
-                if (menu_sel == 1) goto wait_again;
-                menu_sel++;
-                continue;
-            }
-            if (k == K_ENTER) {
-                if (menu_sel == 0) screen = SCR_ABOUT;
-                else {
-                    if (!api->uninstall) goto wait_again;
-                    screen = SCR_UNINSTALL;
-                }
-                continue;
-            }
-        } else if (screen == SCR_ABOUT) {
-            if (k == K_CLEAR || k == K_ENTER || k == K_F1) {
-                screen = SCR_MENU;
-                continue;
-            }
-        } else if (screen == SCR_UNINSTALL) {
-            if (k == K_CLEAR) { screen = SCR_MENU; continue; }
-            if (k == K_ENTER) {
-                if (api->uninstall) {
-                    api->uninstall();
-                    screen = SCR_UNINSTALLED;
-                } else {
-                    screen = SCR_MENU;
-                }
-                continue;
-            }
-        } else if (screen == SCR_UNINSTALLED) {
-            if (k == K_CLEAR || k == K_ENTER) return 0;
+/* Select the next name that starts with the letter on this key. */
+static void jump_to_letter(int key)
+{
+    static const u8 KEYS[26] = {
+        47, 39, 31, 46, 38, 30, 22, 14, 45, 37, 29, 21, 13,
+        44, 36, 28, 20, 12, 43, 35, 27, 19, 11, 42, 34, 26,
+    };
+    int letter = 0, count = count_of(tab);
+    while (letter < 26 && KEYS[letter] != key) letter++;
+    if (letter == 26 || tab == SETUP) return;
+    for (int i = 1; i <= count; i++) {
+        int at = (selected[tab] + i) % count;
+        char c = tab == APPS ? app(at)->title[0] : files[at].name[0];
+        if ((c & ~0x20) == 'A' + letter) {
+            selected[tab] = at;
+            return;
         }
-        goto wait_again;  /* No visual change; keep the presented frame. */
+    }
+}
+
+static void move_time(int hours, int minutes)
+{
+    u32 hour, now;
+    api->get_time(&hour, &now);
+    api->set_time((hour + 24 + (u32)hours) % 24, (now + 60 + (u32)minutes) % 60);
+    time_set = 1;
+}
+
+static void change_setting(int step)
+{
+    if (selected[SETUP] == THEME)
+        options.theme = (u8)((options.theme + THEME_COUNT + step) % THEME_COUNT);
+    else if (selected[SETUP] == CLOCK)
+        options.clock24 ^= 1;
+    else if (selected[SETUP] == SET_TIME)
+        move_time(step, 0);
+}
+
+static void delete_selected(void)
+{
+    u32 size;
+    int count;
+    if (tab == APPS) app_files(app(selected[tab]), &size, &count, 1);
+    else api->file_delete(files[selected[tab]].name);
+    clean_up();
+}
+
+static void open_tab(int which)
+{
+    if (tab == SETUP) save_options();
+    tab = which;
+}
+
+__attribute__((section(".text.entry"))) int app_main(AppAPI *table)
+{
+    api = table;
+    tab = APPS;
+    asking = 0;
+    held = 0;
+    load_options();
+    list_files();
+    for (;;) {
+        draw();
+        int key = next_key(), count = count_of(tab), *current = &selected[tab];
+        if (asking) {
+            int yes = tab == SETUP ? K_DEL : K_ENTER;
+            if (key == yes || key == K_CLEAR) asking = 0;
+            if (key != yes) continue;
+            if (tab != SETUP) {
+                delete_selected();
+                continue;
+            }
+            api->uninstall();
+            draw_uninstalled();
+            while (api->wait_key() != K_CLEAR) { }
+            return 0;
+        }
+        switch (key) {
+        case 0:
+            break;
+        case K_CLEAR:
+            if (tab == APPS) return 0;
+            open_tab(APPS);
+            break;
+        case K_F1:
+            open_tab(APPS);
+            break;
+        case K_F2:
+            open_tab(FILES);
+            break;
+        case K_F3:
+        case K_MODE:
+            open_tab(SETUP);
+            break;
+        case K_UP:
+            if (*current) --*current;
+            break;
+        case K_DOWN:
+            if (*current + 1 < count) ++*current;
+            break;
+        case K_LEFT:
+            if (tab == SETUP) change_setting(-1);
+            else {
+                *current = *current > VISIBLE ? *current - VISIBLE : 0;
+                top[tab] -= VISIBLE;
+            }
+            break;
+        case K_RIGHT:
+            if (tab == SETUP) change_setting(1);
+            else if (count) {
+                *current = *current + VISIBLE < count ? *current + VISIBLE : count - 1;
+                top[tab] += VISIBLE;
+            }
+            break;
+        case K_DEL:
+            asking = tab != SETUP && count;
+            break;
+        case K_ENTER:
+            if (tab == SETUP) {
+                if (*current == UNINSTALL) asking = 1;
+                else if (*current != SET_TIME) change_setting(1);
+            } else if (tab == APPS && count) {
+                api->run_app(*current);
+                list_files();           /* the app may have written some */
+            }
+            break;
+        case K_PLUS:
+        case K_MINUS:
+            if (tab == SETUP) {
+                if (*current == SET_TIME) move_time(0, key == K_PLUS ? 1 : -1);
+                break;
+            }                           /* - is also the W key */
+            /* fall through */
+        default:
+            jump_to_letter(key);
+        }
     }
 }

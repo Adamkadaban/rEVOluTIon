@@ -117,6 +117,7 @@ def build_launcher(src, out):
     run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb',
          '-mfloat-abi=soft', '-Os', '-fPIC', '-msingle-pic-base', '-mpic-register=r9',
          '-ffreestanding', '-nostdlib', '-fno-builtin', '-fno-stack-protector',
+         '-fno-tree-loop-distribute-patterns', '-fvisibility=hidden',
          '-fno-zero-initialized-in-bss', '-fno-asynchronous-unwind-tables',
          '-fno-unwind-tables', '-fno-common', '-I', str(API), '-I', str(BUILD),
          '-c', src_path, '-o', obj])
@@ -167,9 +168,10 @@ def build_app(app):
     out = BUILD / f'{name}.bin'
     out.unlink(missing_ok=True)
     run([sys.executable, str(TOOLS / 'build_app.py'), str(src), str(out), '--cc', CC])
+    icon = src.with_name('icon.png')
     try:
         return evopack.build_app_package(out.read_bytes(), app['title'], app['desc'],
-                                         app.get('icon', '00ff81818181ff00'))
+                                         icon if icon.is_file() else app.get('icon'))
     except (OSError, ValueError) as exc:
         raise SystemExit(f'build_app.py produced no valid app for {name}: {exc}') from exc
 
@@ -429,9 +431,11 @@ def build_core(launcher_size):
     runtime = runtime.replace('.include "sdk/runtime_extra.S"', extra)
     runtime = runtime.replace('sdk/font_ce.bin', 'api/font_ce.bin')
     lines = [runtime, '']
-    lines.append(f'    .org 0x{evopack.LAUNCHER_OFF:X}')
-    lines.append('launcher_entry:')
-    lines.append('    .incbin "evoker/build/launcher.bin"')
+    lines.append(f'    .org 0x{evopack.APP_LOADER_OFF:X}')
+    lines.append('    .p2align 2')
+    lines.append('    .thumb_func')
+    lines.append('app_loader:')
+    lines.append('    .incbin "evoker/build/app_loader.bin"')
     lines.append(f'    .org 0x{evopack.RESOLVER_OFF:X}')
     lines.append((RUNTIME / 'resolver.S').read_text())
     lines.append(f'    .org 0x{evopack.HEADER_OFF:X}')
@@ -454,11 +458,9 @@ def build_core(launcher_size):
     lines.append('    .org 0x7020')
     lines.append('fw_profiles_data:')
     lines.append('    .incbin "evoker/build/fw_profiles.bin"')
-    lines.append(f'    .org 0x{evopack.APP_LOADER_OFF:X}')
-    lines.append('    .p2align 2')
-    lines.append('    .thumb_func')
-    lines.append('app_loader:')
-    lines.append('    .incbin "evoker/build/app_loader.bin"')
+    lines.append(f'    .org 0x{evopack.LAUNCHER_OFF:X}')
+    lines.append('launcher_entry:')
+    lines.append('    .incbin "evoker/build/launcher.bin"')
     (BUILD / 'fw_profiles.bin').write_bytes(profiles.profile_bytes())
     resident_s = BUILD / 'resident_core.S'
     resident_s.write_text('\n'.join(lines) + '\n')

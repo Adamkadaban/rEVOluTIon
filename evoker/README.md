@@ -2,7 +2,9 @@
 
 Evoker is the native launcher and runtime used by rEVOluTIon.
 
-- `launcher/launcher.c`: EVOKER app list, About and Uninstall screens.
+- `launcher/launcher.c`: EVOKER's app list, file manager and settings. Its settings
+  are the archive file `EVOKERCF`. `SHOTS=dir sh tests/launcher/run.sh` tests it and
+  saves screenshots.
 - `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `save_ps.S`,
   `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
   persistence, Protected Storage save slots, and held-key checks.
@@ -12,6 +14,8 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
 - `tools/profiles.py`: per-firmware binding profiles shared by the resident
   and installer tooling.
 - `proto/icon_n.bin`, `proto/icon_s.bin`: normal and selected home tile icons.
+  `proto/app.png` is the icon of apps without one.
+- `tools/icons.py`: reads app icons.
 - `tools/build_all.py`: builds the launcher, selected apps, resident core,
   and installer package into `jailbreak/`.
 - `tools/evopack.py`: composes the resident image from the prebuilt core, builds
@@ -27,7 +31,7 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
 The SDK headers, font tables, linker script, standalone app build script, and
 CE-style compatibility layers (`keypadc`, RGB565 `graphx`, `math`, `time`,
 `compression`, minimal C++ headers) are in `api/`. Bundled apps are in `apps/`. `apps/apps.json` is the source manifest
-for app order, titles, descriptions, and icons. Doom (`apps/doom`) is a separate
+for app order, titles and descriptions. Icons are `apps/<name>/icon.png`. Doom (`apps/doom`) is a separate
 Makefile project, because it needs a WAD file to install.
 
 ## Rebuild
