@@ -4,15 +4,17 @@
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>rEVOluTIon | Jailbreak for the TI-84 Evo</title>
+    <title>TI-84 Evo Jailbreak | rEVOluTIon</title>
+    <meta name="description" content="Install rEVOluTIon, a TI-84 Evo jailbreak and app launcher for assembly programs and games. Check supported OS versions, download it, and follow the setup guide.">
+    <link rel="canonical" href="https://revolution.hackback.zip/">
     <link rel="icon" href="images/favicon.png">
     <link href="https://fonts.googleapis.com/css?family=Heebo:400,700|Oxygen:700" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <style>
         html, body { overflow-x: hidden; }
         body { position: relative; }
-        .hero-title img { width: 560px; max-width: 92%; height: auto; }
-        @media (max-width: 640px) { .hero { padding-top: 70px !important; } .hero-title img { width: 340px; } }
+        .hero-logo { display: block; width: 560px; max-width: 92%; height: auto; margin: auto; }
+        @media (max-width: 640px) { .hero { padding-top: 70px !important; } .hero-logo { width: 340px; } }
     </style>
 </head>
 <body class="is-boxed has-animations">
@@ -30,7 +32,13 @@
             <div class="container-sm">
                 <div class="hero-inner">
                     <div class="hero-copy">
-                        <h1 class="hero-title mt-0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="images/logo.png"><img src="images/rEVOluTIon.gif" width="1440" height="288" alt="rEVOluTIon" style="margin: auto"/></picture></h1>
+                        <h1 class="hero-title mt-0"><span class="screen-reader-text">rEVOluTIon: TI-84 Evo jailbreak</span><video id="heroLogo" class="hero-logo" width="1120" height="224" poster="images/logo.png" muted loop playsinline preload="none" aria-hidden="true"><source src="images/rEVOluTIon.mp4" type="video/mp4"></video></h1>
+                        <!-- Inline so a cached main.js can't leave the logo frozen; reduced motion keeps the static poster. -->
+                        <script>
+                            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                                document.getElementById('heroLogo').play().catch(function () {});
+                            }
+                        </script>
                         <p class="hero-paragraph" id="intro"><b>rEVOluTIon</b> is a <i>jailbreak</i> for TI-84 Evo calculators.<br>
                             It brings back <abbr title="Assembly">ASM</abbr> programs and games!</p>
                         <div class="hero-cta">
