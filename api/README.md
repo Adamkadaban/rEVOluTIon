@@ -105,28 +105,28 @@ connected, `make install` builds and installs in one step.
 
 The other settings are optional:
 
-- `ICON`: launcher icon, a 16x16 PNG file. 16 hex digits for an 8x8 icon in one
-  color work as well.
+- `ICON`: launcher icon, a 16x16 PNG file, or 16 hex digits for a monochrome
+  8x8 icon.
 - `USE_LIBC`: `auto` (default) uses the C runtime when the app defines `main`,
   `0` builds a direct `app_main(AppAPI *)` app, `1` forces the C runtime
 - `APP_SOURCES`: source files, instead of all of `src/`
 - `CFLAGS`, `CXXFLAGS`: more compiler flags, for C and C++ or C++ only
-- `HEAP_MIN`: least heap the app needs, in bytes. EVOKER shows a message instead
-  of starting the app when RAM is too full.
-- `STACK_SIZE`: bytes of stack, 16384 by default. EVOKER reports an app that
-  overwrote the end of its stack.
-- `DIRECT_SCREEN = 1`: draw on the screen itself, without a back buffer. That
-  leaves 150 KB more RAM, and `api->present()` does nothing. It is the default for
-  programs that use GraphX, which has its own buffer; `0` turns it off.
+- `HEAP_MIN`: minimum heap in bytes. EVOKER refuses to launch the app if less
+  RAM is free.
+- `STACK_SIZE`: stack size in bytes (default: 16384). EVOKER reports stack
+  overflow on exit.
+- `DIRECT_SCREEN = 1`: draw directly to the screen without a back buffer. Frees
+  150 KB of RAM and makes `api->present()` a no-op. Enabled by default when using
+  GraphX (which has its own buffer); set to `0` to disable.
 - `FILES`: data files for `make install`, as `NAME=path` (see below)
-- `FILE_PREFIX`: start of the names of the app's data files, such as `DOOM` for
-  `DOOMA` and `DOOMS1`. EVOKER shows their size with the app and deletes them
-  together with it. Python programs and AppVars are never included.
+- `FILE_PREFIX`: name prefix for the app's data files (e.g. `DOOM` for
+  `DOOMA`, `DOOMS1`). EVOKER counts them toward the app's size and deletes them
+  with the app. Python programs and AppVars are excluded.
 - `FILE_NAME`: name of the app file on the calculator, up to 8 letters or digits.
   By default it comes from `NAME`.
 
 With the C runtime, `crt0.S` runs constructors, calls `main()`, and returns to
-EVOKER when it ends or calls `exit()`. The screen is white at the start, and
+EVOKER when it ends or calls `exit()`. The screen starts white, and
 `printf`/`puts` write to a 40x24 text console. Include `evo_runtime.h` for the
 AppAPI pointer, heap helpers and `evo_printf_at()`. Ordinary C++ `main()` works.
 The compiler's own runtime library is linked for soft-float, 64-bit division and
@@ -147,8 +147,8 @@ for (;;) {
 ```
 
 `keys.quit` is set when the user presses 2nd and ON to turn the calculator off.
-Call `evo_keys_settle(api, &keys)` before a menu that uses `api->wait_key()`, or the
-menu can get the key press that opened it.
+Call `evo_keys_settle(api, &keys)` before a menu using `api->wait_key()` so the
+opening key press isn't read again.
 
 ### Port a CE program
 
@@ -170,7 +170,7 @@ if (!f || fprintf(f, "%d\n", best) < 0 || fclose(f)) puts("Not saved.");
 
 Names have 1 to 8 letters or digits, starting with a letter. A file that is open
 for writing stays in RAM and is stored when it is closed, so check the result of
-`fclose()`. A file that has not changed is not stored again.
+`fclose()`. Unchanged files are not rewritten.
 
 Direct `app_main` apps, and apps that want the data in place, use the AppAPI:
 
@@ -179,13 +179,13 @@ u32 size;
 const u8 *levels = api->file_find("LEVELS", &size);   /* 0 if it is missing */
 ```
 
-`api->file_write(name, data, size)` stores a file and `api->file_delete(name)`
-deletes one. `api->file_next` goes through all files and `api->file_space()` is
-the size of the largest file that fits (1 MB at most). Writing never moves other
-files, because the running app is one of them, and returns -2 when the archive
-is full. Replaced files keep using space until EVOKER cleans up, which it does
-after an app exits when little space is left. For small saves, the four 256-byte
-slots of `api->save_read` and `api->save_write` are simpler.
+`api->file_write(name, data, size)` writes a file, `api->file_delete(name)`
+deletes one, `api->file_next` iterates over all files, and `api->file_space()`
+returns the largest single file size that fits (up to 1 MB). `file_write` never
+triggers garbage collection (since the running app lives in the archive) and
+returns `-2` if the archive is full; overwritten files occupy space until EVOKER
+reclaims it on exit when space runs low. For small saves, the four 256-byte
+slots in `api->save_read` and `api->save_write` are simpler.
 
 Store files from a computer with `FILES` and `make install`, or directly. `.8xv`
 AppVar files work as well:

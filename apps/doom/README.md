@@ -35,7 +35,7 @@ games:
 - `X,T` and `STAT`: step left and right
 - `1` to `7`: choose a weapon
 - `9` and `0`: previous and next weapon
-- `GRAPH`: map. `+` and `-` zoom, `DEL` turns following the player on and off.
+- `GRAPH`: automap (`+` and `-` zoom, `DEL` toggles follow mode)
 - `Y=` or `CLEAR`: menu
 - `WINDOW`: save
 - `ZOOM`: load
@@ -46,10 +46,10 @@ To leave, choose Quit Game in the menu.
 
 ## Saved games
 
-A saved game takes 13 to 55 KB of the archive. Overwriting one leaves its old copy
-behind until the archive is cleaned up, which EVOKER does when you quit Doom and
-little space is left. This can take a minute. Do not turn the calculator off while
-the message is shown.
+A saved game takes 13 to 55 KB in the archive. Overwriting a save leaves the old
+copy behind until EVOKER reclaims space on exit when free space is low. Garbage
+collection can take a minute. Do not turn off the calculator while the message is
+shown.
 
 ## How it fits
 
@@ -60,8 +60,8 @@ stores repeated graphics once and lays out levels the way the engine reads them.
 Doom needs about 380 KB of free RAM. If EVOKER says that it needs more, archive or
 delete some variables.
 
-Game logic is unchanged: the three built-in demos stay in step with the original
-engine from start to end.
+Game logic is unchanged; the three built-in demos stay in sync with the original
+engine from start to finish.
 
 ## Build and test
 
