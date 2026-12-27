@@ -1,5 +1,6 @@
 /* Snake */
 #include "evo_api.h"
+#include "evo_keys.h"
 #include "evo_lib.h"
 
 enum {
@@ -21,7 +22,7 @@ enum {
     SPEED_DEFAULT = 3,
     STEP_FLOOR_MS = 55,
     DASH_MS = 50,               /* step time while a direction is held */
-    DASH_HOLD_MS = 170,         /* covers the OS 100 ms repeat cadence */
+    DASH_DELAY_MS = 200,        /* a turn becomes a dash when held this long */
     SCORE_MAX = 999999,
 };
 
@@ -210,6 +211,7 @@ typedef struct { u32 tag, best; } Save;
 typedef struct {
     Game g;
     Save saved;
+    EvoKeys keys;
     int speed, walls;
     int lo, hi;                 /* dirty field rows awaiting present */
 } App;
@@ -435,6 +437,7 @@ static int pause_menu(AppAPI *a) {
     center(a, 96, "PAUSED", ACCENT, 2);
     center(a, 124, "ENTER RESUME  CLEAR EXIT", TEXT, 1);
     a->present();
+    evo_keys_settle(a, &app.keys);
     for (;;) {
         int k = a->wait_key();
         if (k == K_CLEAR) return R_QUIT;
@@ -454,6 +457,7 @@ static int game_over(AppAPI *a, int full, u32 before) {
     center(a, 136, label(buf, "LENGTH ", app.g.len), DIM, 1);
     footer(a, "ENTER OR 2ND AGAIN  MODE MENU  CLEAR EXIT");
     a->present();
+    evo_keys_settle(a, &app.keys);
     for (;;) {
         int k = a->wait_key();
         if (k == K_CLEAR) return R_QUIT;
@@ -462,38 +466,40 @@ static int game_over(AppAPI *a, int full, u32 before) {
     }
 }
 
-static int arrow_dir(int k) {
-    if (k == K_UP) return D_UP;
-    if (k == K_RIGHT) return D_RIGHT;
-    if (k == K_DOWN) return D_DOWN;
-    if (k == K_LEFT) return D_LEFT;
-    return -1;
-}
+static const u8 ARROW[4] = {
+    [D_UP] = K_UP, [D_RIGHT] = K_RIGHT, [D_DOWN] = K_DOWN, [D_LEFT] = K_LEFT
+};
 
 static int play(AppAPI *a) {
     Game *g = &app.g;
     draw_board(a, g);
     a->present();
     app.lo = 240; app.hi = 0;
-    u32 last = a->ticks(), dash_until = last;
+    const EvoKeys *keys = &app.keys;
+    u32 last = a->ticks(), dash_at = last + DASH_DELAY_MS;
     for (;;) {
-        int k = a->poll_key();
+        evo_keys_scan(a, &app.keys);
         u32 now = a->ticks();
-        if (k == K_CLEAR) return R_QUIT;
-        if (k == K_ENTER) {
+        if (keys->quit || evo_key_pressed(keys, K_CLEAR)) return R_QUIT;
+        if (evo_key_pressed(keys, K_ENTER)) {
             if (pause_menu(a) == R_QUIT) return R_QUIT;
             draw_board(a, g);
             a->present();
-            last = dash_until = a->ticks();
+            last = a->ticks();
+            dash_at = last + DASH_DELAY_MS;
             continue;
         }
-        int d = arrow_dir(k);
-        if (d >= 0 && steer(g, d) == STEER_DASH) dash_until = now + DASH_HOLD_MS;
+        for (int d = 0; d < 4; ++d) {
+            if (!evo_key_pressed(keys, ARROW[d])) continue;
+            int did = steer(g, d);
+            if (did != STEER_NONE) dash_at = did == STEER_DASH ? now : now + DASH_DELAY_MS;
+        }
         u32 wait = step_ms(g);
-        if ((s32)(dash_until - now) > 0 && wait > DASH_MS) wait = DASH_MS;
+        int dash = !g->nq && evo_key_held(keys, ARROW[g->dir]) && (s32)(now - dash_at) >= 0;
+        if (dash && wait > DASH_MS) wait = DASH_MS;
         u32 gone = now - last;
         if (gone < wait) {
-            if (!k) a->delay_ms(wait - gone < 8 ? wait - gone : 8);
+            a->delay_ms(wait - gone < 8 ? wait - gone : 8);
             continue;
         }
         last = gone < 2 * wait ? last + wait : now;

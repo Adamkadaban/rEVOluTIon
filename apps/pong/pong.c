@@ -1,5 +1,6 @@
 /* Pong */
 #include "evo_api.h"
+#include "evo_keys.h"
 #include "evo_lib.h"
 
 enum {
@@ -151,11 +152,13 @@ static void motion(AppAPI *a, const Match *old, const Match *m) {
 }
 
 EVO_ENTRY {
+    static EvoKeys keys;
     Match m;
     new_match(&m);
     for (;;) {
         frame(api, &m);
         if (m.phase != RALLY) {
+            evo_keys_settle(api, &keys);
             int k = api->wait_key();
             if (k == K_CLEAR) return 0;
             if (k != K_ENTER) continue;
@@ -164,34 +167,22 @@ EVO_ENTRY {
             continue;
         }
 
-        u32 last = api->ticks(), held = 0;
-        int direction = 0;
-        int use_hold = api->api_version >= 5u && api->key_down;
+        u32 last = api->ticks();
         while (m.phase == RALLY) {
-            int k = api->poll_key();
-            if (k == K_CLEAR) return 0;
-            if (k == K_ENTER) { m.phase = PAUSED; break; }
-            if (k == K_UP || k == K_DOWN) {
-                direction = k == K_UP ? -1 : 1;
-                held = 7;       /* fallback bridge for older runtimes */
-            }
-            int hold_dir = 0;
-            if (use_hold) {
-                int up = api->key_down(K_UP) != 0;
-                int down = api->key_down(K_DOWN) != 0;
-                if (up != down) hold_dir = up ? -1 : 1;
-            }
             u32 now = api->ticks(), elapsed = now - last;
             if (elapsed < STEP_MS) {
                 api->delay_ms(STEP_MS - elapsed);
                 continue;
             }
+            evo_keys_scan(api, &keys);
+            if (keys.quit || evo_key_pressed(&keys, K_CLEAR)) return 0;
+            if (evo_key_pressed(&keys, K_ENTER)) { m.phase = PAUSED; break; }
+            int direction = evo_key_held(&keys, K_DOWN) - evo_key_held(&keys, K_UP);
             /* Run at most three fixed steps before showing the result. */
             if (elapsed > 3 * STEP_MS) last = now - 3 * STEP_MS;
             Match before = m;
             while (now - last >= STEP_MS && m.phase == RALLY) {
-                step(&m, use_hold ? hold_dir : (held ? direction : 0));
-                if (!use_hold && held) --held;
+                step(&m, direction);
                 last += STEP_MS;
             }
             if (m.phase == RALLY) motion(api, &before, &m);

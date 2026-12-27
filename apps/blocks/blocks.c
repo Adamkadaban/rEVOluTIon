@@ -1,5 +1,6 @@
 /* Blocks */
 #include "evo_api.h"
+#include "evo_keys.h"
 #include "evo_lib.h"
 
 enum {
@@ -13,6 +14,8 @@ enum {
     LINES_PER_LEVEL = 8,
     LOCK_MS = 450,              /* grace period once a piece touches down */
     LOCK_RESETS = 12,           /* moves that may extend the grace period */
+    REPEAT_DELAY_MS = 170,      /* a held arrow repeats after this long */
+    REPEAT_MS = 40,
     SCORE_MAX = 999999999,
 };
 
@@ -394,6 +397,9 @@ typedef struct { u32 tag, best, lines; } Save;
 typedef struct {
     Game g;
     Save saved;
+    EvoKeys keys;
+    int side;                   /* arrow that moves the piece: K_LEFT or K_RIGHT */
+    u32 side_at, down_at;       /* when the held arrows repeat next */
 } State;
 
 static State state;
@@ -440,6 +446,7 @@ static int pause(AppAPI *a, State *s) {
     line_at(a, 2, 4, "DEL restart", LABEL);
     line_at(a, 3, 4, "CLEAR quit", LABEL);
     a->present();
+    evo_keys_settle(a, &s->keys);
     for (;;) {
         int k = a->wait_key();
         if (k == K_CLEAR) return QUIT;
@@ -460,6 +467,7 @@ static int game_over(AppAPI *a, State *s, int record) {
     line_at(a, 3, 5, "ENTER again", LABEL);
     line_at(a, 4, 5, "CLEAR quit", LABEL);
     a->present();
+    evo_keys_settle(a, &s->keys);
     for (;;) {
         int k = a->wait_key();
         if (k == K_CLEAR) return 0;
@@ -467,40 +475,65 @@ static int game_over(AppAPI *a, State *s, int record) {
     }
 }
 
+/* True when the key goes down, and again and again while it stays down. */
+static int repeats(const EvoKeys *keys, int key, u32 now, u32 *next) {
+    if (evo_key_pressed(keys, key)) {
+        *next = now + REPEAT_DELAY_MS;
+        return 1;
+    }
+    if (!evo_key_held(keys, key) || (s32)(now - *next) < 0) return 0;
+    *next = now + REPEAT_MS;
+    return 1;
+}
+
+/* Of two held arrows, the one pressed last moves the piece. */
+static int sideways(State *s, u32 now) {
+    int other = s->side == K_LEFT ? K_RIGHT : K_LEFT;
+    if (evo_key_pressed(&s->keys, other) || !evo_key_held(&s->keys, s->side)) s->side = other;
+    if (!repeats(&s->keys, s->side, now, &s->side_at)) return 0;
+    return shift(&s->g, s->side == K_LEFT ? -1 : 1);
+}
+
 static int play(AppAPI *a, State *s) {
     Game *g = &s->g;
+    const EvoKeys *keys = &s->keys;
     u32 best = best_score(s);
     frame(a, g, best, 1);
     a->present();
     u32 fell = a->ticks();
+    s->side = K_LEFT;
+    s->side_at = s->down_at = fell + REPEAT_DELAY_MS;
     for (;;) {
-        int k = a->poll_key(), moved = 0, locked = 0;
-        switch (k) {
-        case K_CLEAR:
-            return QUIT;
-        case K_ENTER: {
+        int moved = 0, locked = 0;
+        evo_keys_scan(a, &s->keys);
+        u32 now = a->ticks();
+        if (keys->quit || evo_key_pressed(keys, K_CLEAR)) return QUIT;
+        if (evo_key_pressed(keys, K_ENTER)) {
             int r = pause(a, s);
             if (r != RESUME) return r;
             frame(a, g, best, 1);
             a->present();
             fell = a->ticks();
             g->lock_at = fell;
+            s->side_at = s->down_at = fell + REPEAT_DELAY_MS;
             continue;
         }
-        case K_LEFT:  moved = shift(g, -1); break;
-        case K_RIGHT: moved = shift(g, 1); break;
-        case K_UP:    moved = turn(g, 1); break;
-        case K_ALPHA: moved = turn(g, 3); break;
-        case K_DOWN:
-            if (fall(g)) { add_score(g, 1); moved = 1; fell = a->ticks(); }
-            else { lock_piece(g); locked = 1; }
-            break;
-        case K_2ND:
+        moved |= sideways(s, now);
+        if (evo_key_pressed(keys, K_UP)) moved |= turn(g, 1);
+        if (evo_key_pressed(keys, K_ALPHA)) moved |= turn(g, 3);
+        if (evo_key_pressed(keys, K_2ND)) {
             hard_drop(g);
             locked = 1;
-            break;
+        } else if (repeats(keys, K_DOWN, now, &s->down_at)) {
+            if (fall(g)) {
+                add_score(g, 1);
+                moved = 1;
+                fell = now;
+            } else if (evo_key_pressed(keys, K_DOWN)) {
+                lock_piece(g);
+                locked = 1;
+            }
         }
-        u32 now = a->ticks();
         if (!locked) {
             if (now - fell >= gravity_ms(g->level)) {
                 fell = now;
@@ -511,7 +544,7 @@ static int play(AppAPI *a, State *s) {
             } else if (!g->grounded) {
                 g->grounded = 1;
                 g->lock_at = now;
-            } else if (moved && k && g->resets < LOCK_RESETS) {
+            } else if (moved && g->resets < LOCK_RESETS) {
                 ++g->resets;
                 g->lock_at = now;
             } else if (now - g->lock_at >= LOCK_MS) {
@@ -524,9 +557,10 @@ static int play(AppAPI *a, State *s) {
             frame(a, g, best, 1);
             a->present();
             fell = a->ticks();
+            s->down_at = fell + REPEAT_DELAY_MS;
         } else if (moved) {
             refresh(a, g, best);
-        } else if (!k) {
+        } else {
             a->delay_ms(8);
         }
     }
