@@ -95,6 +95,32 @@ typedef struct AppAPI {
 #define K_D8 28
 #define K_D9 20
 
+/* The other keys. The letter is the one that is printed above the key. */
+#define K_TOGGLE 10     /* <> " */
+#define K_ADD    11     /* W */
+#define K_SUB    12     /* R */
+#define K_MUL    13     /* M */
+#define K_DIV    14     /* H */
+#define K_NEG    17     /* (-), not the minus key */
+#define K_RPAREN 21     /* L */
+#define K_TAN    22     /* G */
+#define K_VARS   23
+#define K_DOT    25
+#define K_LPAREN 29     /* K */
+#define K_COS    30     /* F */
+#define K_PRGM   31     /* C */
+#define K_STAT   32
+#define K_COMMA  37     /* J */
+#define K_SIN    38     /* E */
+#define K_FRAC   39     /* B: n/d */
+#define K_XT     40     /* x/T */
+#define K_STO    42     /* X */
+#define K_LN     43     /* S */
+#define K_LOG    44     /* N */
+#define K_SQUARE 45     /* I */
+#define K_POW    46     /* D: ^ */
+#define K_MATH   47     /* A */
+
 /* Declare each app entry point with: EVO_ENTRY { ... } */
 #define EVO_ENTRY __attribute__((section(".text.entry"))) int app_main(AppAPI *api)
 

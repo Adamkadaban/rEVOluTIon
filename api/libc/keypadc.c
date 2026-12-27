@@ -9,13 +9,17 @@ static volatile uint8_t rows[8];
 
 static EvoKeys keys;
 
-/* Evo matrix group g bit b is raw scancode 1 + 8*(7-g) + b (see key_down.S). */
+/* Group g bit b is the CE's key code 1 + 8*(7-g) + b. */
 void kb_Scan(void)
 {
     if (__evo_show_screen) __evo_show_screen();
     evo_keys_scan(evo_api(), &keys);
-    for (unsigned g = 1; g < 8; g++)
-        rows[g] = (uint8_t)(keys.now[(7 - g) >> 2] >> (8 * ((7 - g) & 3)));
+    uint8_t next[8] = { 0 };
+    for (unsigned key = 1; key <= 56; key++) {
+        unsigned code = __evo_ce_key(key) - 1;
+        if (evo_key_held(&keys, key)) next[7 - code / 8] |= (uint8_t)(1u << (code & 7));
+    }
+    for (unsigned g = 1; g < 8; g++) rows[g] = next[g];
 }
 
 kb_key_t kb_ScanGroup(uint8_t row)

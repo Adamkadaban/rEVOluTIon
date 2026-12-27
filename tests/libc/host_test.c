@@ -718,6 +718,21 @@ static void test_keypadc(void)
     CHECK(kb_Data[3] == 3);
     CHECK(kb_Key0 == 0x301 && kb_Key1 == 0x302);
     CHECK(kb_IsDown(kb_Key0) && kb_IsDown(kb_Key1));
+    /* The operators are one place further on the Evo than on the CE. */
+    static const struct { u16 key; kb_lkey_t ce; } MOVED[] = {
+        { K_ADD, kb_KeyAdd }, { K_SUB, kb_KeySub }, { K_MUL, kb_KeyMul }, { K_DIV, kb_KeyDiv },
+        { K_POW, kb_KeyPower }, { K_CLEAR, kb_KeyClear }, { K_MATH, kb_KeyMath }, { K_NEG, kb_KeyChs } };
+    for (unsigned i = 0; i < sizeof MOVED / sizeof *MOVED; i++) {
+        memset(held_raw, 0, sizeof held_raw);
+        held_raw[MOVED[i].key] = 1;
+        kb_Scan();
+        unsigned down = 0;
+        for (unsigned g = 1; g < 8; g++) down += (unsigned)__builtin_popcount(kb_Data[g]);
+        CHECK(kb_IsDown(MOVED[i].ce) && down == 1);
+    }
+    memset(held_raw, 0, sizeof held_raw);
+    held_raw[K_D0] = held_raw[K_D1] = held_raw[K_ENTER] = 1;
+    kb_Scan();
     CHECK(!kb_IsDown(kb_Key2) && kb_IsDown(kb_KeyEnter));
     CHECK(kb_Data[3] == ((1u << 0) | (1u << 1)));
     CHECK(kb_Data[6] == (1u << 0));
@@ -1225,6 +1240,9 @@ static void test_ce_functions(void)
     CHECK(waited == 5 + 6 + 2000 + 2 + 1 && shows == 6);
     next_key = K_ENTER;
     CHECK(os_GetCSC() == sk_Enter && os_GetCSC() == 0);
+    next_key = K_ADD; CHECK(os_GetCSC() == sk_Add);
+    next_key = K_POW; CHECK(os_GetCSC() == sk_Power);
+    next_key = K_TOGGLE; CHECK(os_GetCSC() == sk_Recip);
     next_key = K_D7;
     CHECK(os_GetKey() == k_7);
     next_key = K_ALPHA;

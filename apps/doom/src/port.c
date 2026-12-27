@@ -17,12 +17,12 @@ static const struct { byte scan; byte key; } keymap[] = {
     { K_2ND, KEY_FIRE }, { K_ALPHA, KEY_USE }, { K_ENTER, KEY_ENTER },
     { K_MODE, KEY_RSHIFT },                     // run
     { K_DEL, KEY_BACKSPACE },
-    { 40, KEY_STRAFE_L }, { 32, KEY_STRAFE_R }, // x/T and STAT
+    { K_XT, KEY_STRAFE_L }, { K_STAT, KEY_STRAFE_R },
     { K_CLEAR, KEY_ESCAPE }, { K_F1, KEY_ESCAPE },
     { K_F2, KEY_F2 }, { K_F3, KEY_F3 },         // save, load
     { K_F4, KEY_F11 },                          // gamma
     { K_F5, KEY_TAB },                          // automap
-    { 11, '+' }, { 12, '-' },                   // automap zoom
+    { K_ADD, '+' }, { K_SUB, '-' },                   // automap zoom
     { K_D0, '0' }, { K_D1, '1' }, { K_D2, '2' }, { K_D3, '3' }, { K_D4, '4' },
     { K_D5, '5' }, { K_D6, '6' }, { K_D7, '7' }, { K_D8, '8' }, { K_D9, '9' },
 };

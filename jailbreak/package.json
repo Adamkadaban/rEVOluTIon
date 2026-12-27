@@ -7,7 +7,7 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "1d7ddd0d969ef1f619ad031937bd0d8123b184bb2d3bab0d974dbb33d18395d1",
+    "sha256": "05e96b30d7ac0e84913662c3b1564effd71feb6585baaf111f95a87e946cb4f2",
     "size": 38016
   },
   "alloc": {
@@ -67,8 +67,8 @@
       "title": "FRACTALS",
       "desc": "Mandelbrot explorer",
       "file": "apps/fractals.evapp",
-      "sha256": "0c37b60b9baa6a6c7e891b1b632da8744181f1be931261f184787b01c9a0f00f",
-      "size": 3268
+      "sha256": "5623acb0ea826cdb78f75a1048546712b3e0fffd33a2c830b4694ddcc57842da",
+      "size": 3276
     },
     {
       "id": "life",

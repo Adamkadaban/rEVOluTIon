@@ -35,7 +35,6 @@ enum {
 };
 enum { APPS, FILES, SETUP, TABS };
 enum { THEME, CLOCK, SET_TIME, ABOUT, UNINSTALL, SETTINGS };
-enum { K_PLUS = 11, K_MINUS = 12 };
 enum { APP_DATA, PYTHON, APPVAR };
 
 #define RGB(c) (u16)(((c) >> 8 & 0xF800) | ((c) >> 5 & 0x07E0) | ((c) >> 3 & 0x001F))
@@ -563,7 +562,7 @@ static int next_key(void)
             held_at = now + REPEAT_DELAY_MS;
             return (int)key;
         }
-        if (!((held >= K_DOWN && held <= K_UP) || held == K_PLUS || held == K_MINUS) ||
+        if (!((held >= K_DOWN && held <= K_UP) || held == K_ADD || held == K_SUB) ||
             !api->key_down((u16)held)) {
             held = 0;
         } else if ((s32)(now - held_at) >= 0) {
@@ -580,8 +579,9 @@ static int next_key(void)
 static void jump_to_letter(int key)
 {
     static const u8 KEYS[26] = {
-        47, 39, 31, 46, 38, 30, 22, 14, 45, 37, 29, 21, 13,
-        44, 36, 28, 20, 12, 43, 35, 27, 19, 11, 42, 34, 26,
+        K_MATH, K_FRAC, K_PRGM, K_POW, K_SIN, K_COS, K_TAN, K_DIV, K_SQUARE, K_COMMA,
+        K_LPAREN, K_RPAREN, K_MUL, K_LOG, K_D7, K_D8, K_D9, K_SUB, K_LN, K_D4, K_D5, K_D6,
+        K_ADD, K_STO, K_D1, K_D2,
     };
     int letter = 0, count = count_of(tab);
     while (letter < 26 && KEYS[letter] != key) letter++;
@@ -702,10 +702,10 @@ __attribute__((section(".text.entry"))) int app_main(AppAPI *table)
                 list_files();           /* the app may have written some */
             }
             break;
-        case K_PLUS:
-        case K_MINUS:
+        case K_ADD:
+        case K_SUB:
             if (tab == SETUP) {
-                if (*current == SET_TIME) move_time(0, key == K_PLUS ? 1 : -1);
+                if (*current == SET_TIME) move_time(0, key == K_ADD ? 1 : -1);
                 break;
             }                           /* these are also the W and R keys */
             /* fall through */

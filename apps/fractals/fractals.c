@@ -3,7 +3,6 @@
 #include "evo_lib.h"
 
 enum { W = 320, H = 230, Q = 26, ONE = 1 << Q, HOME_STEP = ONE / 80,
-       PLUS = 10, MINUS, TIMES, DIVIDE, LN = 43, LOG = 44,
        BOX_X = 30, BOX_Y = 34, BOX_W = 260, BOX_H = 162, KEY_X = 40, DESC_X = 102 };
 typedef struct { int x, y, step; } View;
 typedef struct {
@@ -212,15 +211,15 @@ EVO_ENTRY {
         case K_RIGHT: v->x = pan(v->x, d); break;
         case K_UP:    v->y = pan(v->y, -d); break;
         case K_DOWN:  v->y = pan(v->y, d); break;
-        case K_F2: case PLUS:
+        case K_F2: case K_ADD:
             if (v->step <= 1) continue;
             v->step >>= 1;
             break;
-        case K_F3: case MINUS:
+        case K_F3: case K_SUB:
             if (v->step > ONE/64) continue;
             v->step <<= 1;
             break;
-        case LN:
+        case K_LN:
             g.in_julia = !g.in_julia;
             if (g.in_julia) {
                 g.julia.x = g.julia.y = 0;
@@ -228,13 +227,13 @@ EVO_ENTRY {
             }
             break;
         case K_ENTER: break;
-        case LOG:
+        case K_LOG:
             if (g.in_julia) { g.show_c = !g.show_c; refresh = 1; }
             continue;
-        case TIMES: case DIVIDE:
+        case K_MUL: case K_DIV:
             if (!g.in_julia) {
-                if (key == TIMES && g.iterations < 250) g.iterations += 10;
-                else if (key == DIVIDE && g.iterations > 10) g.iterations -= 10;
+                if (key == K_MUL && g.iterations < 250) g.iterations += 10;
+                else if (key == K_DIV && g.iterations > 10) g.iterations -= 10;
                 else continue;
                 refresh = 1;  /* applied on the next redraw (Enter) */
             }

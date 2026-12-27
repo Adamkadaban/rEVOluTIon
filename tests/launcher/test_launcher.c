@@ -377,7 +377,7 @@ int main(int argc, char **argv)
     PRESS(K_F3, K_LEFT, 11, 11); CHECK(hour == 23 && now == 1 && SEES("11:01 PM"));
     PRESS(K_F3, K_RIGHT, 12, 12, 10, K_ENTER); CHECK(hour == 0 && now == 59);
     selected[SETUP] = THEME;
-    PRESS(K_F3, K_PLUS, K_MINUS); CHECK(hour == 0 && now == 59 && !options.theme);
+    PRESS(K_F3, K_ADD, K_SUB); CHECK(hour == 0 && now == 59 && !options.theme);
 
     /* Uninstall. */
     entry("EVOKERCF")->data[0] = 'x';

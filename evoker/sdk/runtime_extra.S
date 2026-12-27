@@ -682,3 +682,13 @@ pi_name:
 
 api_poll_key:
     b       read_key
+
+@ Set the OS's 2nd modifier for the ON event that is in its queue.
+set_second:
+    push    {r3, lr}
+    movs     r12, #30              @ FW_IDX_SECOND_MOD
+    bl      fw_get_slot
+    ldrb    r1, [r0]
+    orr     r1, r1, #1
+    strb    r1, [r0]
+    pop     {r3, pc}
