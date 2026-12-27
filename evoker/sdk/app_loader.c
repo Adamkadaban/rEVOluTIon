@@ -322,11 +322,14 @@ static void reclaim_archive(void)
     u32 low = ARCHIVE_END, dead = 0;
     for (const Record *r; (r = next_record(&low)) != 0;)
         if (r->status != ARCHIVE_ACTIVE) dead += r->length + sizeof(Record);
-    volatile u32 *wanted = (volatile u32 *)(resident_base() + ROOM_WANTED_OFF);
-    u32 needed = *wanted || low - ARCHIVE_BASE < RECLAIM_BELOW;
+    volatile u32 *failed = (volatile u32 *)(resident_base() + ROOM_WANTED_OFF);
+    u32 space = low - ARCHIVE_BASE, wanted = *failed;
     u16 key[FILE_NAME_MAX + 2];
-    *wanted = 0;
-    if (!needed || dead < RECLAIM_WORTH || low - ARCHIVE_BASE < 0x100 || !unused_name(key)) return;
+    *failed = 0;
+    /* A file that did not fit is worth a collection if it fits afterwards. */
+    if (!(wanted && space + dead >= wanted + ARCHIVE_SPARE + 0x100) &&
+        (space >= RECLAIM_BELOW || dead < RECLAIM_WORTH)) return;
+    if (space < 0x100 || !unused_name(key)) return;
     AppAPI *api = api_table();
     api->clear(0);
     api->draw_text_center(160, 104, "MAKING ROOM IN THE ARCHIVE", 0xFFFF, 1);
@@ -484,7 +487,7 @@ __attribute__((used)) int api_file_write(const char *name, const void *data, u32
     int exists = find(key, bytes, 0) != 0;
     u32 need = ((size + FILE_PREFIX + 3) & ~3u) + sizeof(Record);
     if (free_space() < need + ARCHIVE_SPARE) {
-        *(volatile u32 *)(resident_base() + ROOM_WANTED_OFF) = 1;
+        *(volatile u32 *)(resident_base() + ROOM_WANTED_OFF) = size;
         return -2;
     }
     if (exists) retire(key, bytes, 0);

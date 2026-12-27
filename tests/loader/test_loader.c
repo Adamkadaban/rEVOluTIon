@@ -186,6 +186,7 @@ static u32 nested_result, stack_floor;
 static int nest(int x) { nested_result = run(0); return x; }
 static int save_file(int x) { (void)x; return (int)loader(3, (u32)"SAVE1", (u32)"abcdef", 6); }
 static int big_file(int x) { return x + (int)loader(3, (u32)"HUGE1", ARCHIVE, 0x58000); }
+static int small_file(int x) { return x + (int)loader(3, (u32)"SMALL1", ARCHIVE, 0x2000); }
 static int delete_files(int x)
 {
     loader(4, (u32)"OLD1", 0, 0); loader(4, (u32)"OLD2", 0, 0);
@@ -297,6 +298,14 @@ int main(void)
     check(!collected, "enough space");
     report.hook = big_file; run(0);
     check(collected == 1, "collects for a file that did not fit"); report.hook = 0;
+
+    /* Even a little dead space is collected if that makes the file fit, and only then. */
+    for (u32 dead_size = 0x1000; dead_size <= 0x3000; dead_size += 0x2000) {
+        reset_archive(); add("APP", copy, app_size); add("DEAD", 0, dead_size); find(dead, 8)->status = 0;
+        add("LIVE", 0, archive_low - ARCHIVE - 0x10000 - 0x800);
+        loader(0, 0, 0, 0); collected = 0; report.hook = small_file; run(0); report.hook = 0;
+        check(collected == (dead_size == 0x3000), "collects only if it helps");
+    }
 
     /* Uninstall. */
     list_words[0] = 0; list_add("ONE", 0x11, 1); list_add("DOOMA", 0x11, 1); list_add("KEEP", 0x11, 1);
