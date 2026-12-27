@@ -1,12 +1,8 @@
-/* Startup and exit for hosted-style Evo apps: `int main(void)`.
+/* Startup and exit for apps with `int main(void)`.
  *
- * Loader contract at _start:
- *   r0 = AppAPI *   r1 = image load base   r2 = heap low   r3 = heap high
- *   .bss is already zero and absolute words are already relocated.
- *
- * _start does not return through its own frame: exit() finishes in _Exit(),
- * which reloads the stack pointer saved here. A return from main() and an
- * exit() made deep in a call chain therefore leave by the same path.
+ * The loader (evoker/sdk/app_loader.c) calls the entry point with r0 = AppAPI *,
+ * r1 = RAM base, r2 = heap low, r3 = heap high, r9 = GOT and sp = the app's own
+ * stack. Addresses here must come from the GOT, never from literals.
  */
     .syntax unified
     .cpu    cortex-m33
@@ -17,26 +13,28 @@
     .equ    ST_ARGV, 20
     .equ    ST_SIZE, 24
 
+    .macro  got_address reg, literal
+    ldr     \reg, \literal
+    ldr     \reg, [r9, \reg]
+    .endm
+
     .section .text.entry, "ax", %progbits
     .global _start
     .type   _start, %function
     .thumb_func
 _start:
-    push.w  {r4-r11, lr}
-    ldr     r4, =__evo_crt_state
+    push.w  {r3-r11, lr}
+    got_address r4, 1f
     stm     r4, {r0-r3}             /* api, base, heap_low, heap_high */
     str.w   sp, [r4, #ST_SP]
-    mov     r5, sp                  /* nine words were pushed: realign */
-    bic     r5, r5, #7
-    mov     sp, r5
-
     bl      __evo_run_init
     movs    r0, #0                  /* argc = 0 */
     add.w   r1, r4, #ST_ARGV        /* argv = { NULL } */
     bl      main
     bl      exit
     udf     #0                      /* exit() does not return */
-    .pool
+    .p2align 2
+1:  .word   __evo_crt_state(GOT)
     .size   _start, . - _start
 
 /* void _Exit(int status): skip handlers and return status to the loader. */
@@ -45,11 +43,26 @@ _start:
     .type   _Exit, %function
     .thumb_func
 _Exit:
-    ldr     r1, =__evo_crt_state
+    got_address r1, 1f
     ldr.w   sp, [r1, #ST_SP]
-    pop.w   {r4-r11, pc}
-    .pool
+    pop.w   {r3-r11, pc}
+    .p2align 2
+1:  .word   __evo_crt_state(GOT)
     .size   _Exit, . - _Exit
+
+/* Division by zero returns 0; libgcc's Linux version would call raise(). */
+    .section .text.__aeabi_ldiv0, "ax", %progbits
+    .global __aeabi_idiv0, __aeabi_ldiv0
+    .type   __aeabi_idiv0, %function
+    .type   __aeabi_ldiv0, %function
+    .thumb_func
+__aeabi_idiv0:
+    .thumb_func
+__aeabi_ldiv0:
+    movs    r0, #0
+    movs    r1, #0
+    bx      lr
+    .size   __aeabi_ldiv0, . - __aeabi_ldiv0
 
     .section .bss.__evo_crt_state, "aw", %nobits
     .balign 4
@@ -60,43 +73,3 @@ __evo_crt_state:
     .size   __evo_crt_state, ST_SIZE
 
     .section .note.GNU-stack, "", %progbits
-
-/* AAPCS helper used by 64-bit integer formatting: divide r1:r0 by r3:r2,
- * returning quotient in r1:r0 and remainder in r3:r2. Uses 32-bit ops only. */
-    .section .text.__aeabi_uldivmod, "ax", %progbits
-    .global __aeabi_uldivmod
-    .type __aeabi_uldivmod, %function
-    .thumb_func
-__aeabi_uldivmod:
-    push    {r4-r7, lr}
-    movs    r4, #0
-    movs    r5, #0
-    movs    r6, #64
-1:
-    lsrs    r12, r1, #31
-    lsrs    r7, r0, #31
-    lsls    r0, r0, #1
-    lsls    r1, r1, #1
-    orrs    r1, r7
-    lsrs    r7, r4, #31
-    lsls    r4, r4, #1
-    lsls    r5, r5, #1
-    orrs    r5, r7
-    orrs    r4, r12
-    cmp     r5, r3
-    bhi     2f
-    blo     3f
-    cmp     r4, r2
-    blo     3f
-2:
-    subs    r4, r4, r2
-    sbc     r5, r5, r3
-    movs    r7, #1
-    orrs    r0, r7
-3:
-    subs    r6, #1
-    bne     1b
-    mov     r2, r4
-    mov     r3, r5
-    pop     {r4-r7, pc}
-    .size __aeabi_uldivmod, . - __aeabi_uldivmod

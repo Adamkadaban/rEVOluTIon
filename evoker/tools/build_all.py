@@ -2,8 +2,8 @@
 """Build the EVOKER launcher, resident core, selected apps, and installer package.
 
 The launcher is position-independent resident code linked into the core. Apps
-are compiled by build_app.py into EV2I images that the resident loader copies
-to its scratch region and relocates at launch.
+are compiled by build_app.py and packed into .evapp files, which EVOKER runs in
+place from the archive.
 """
 import argparse, hashlib, json, os, re, shutil, subprocess, sys
 from pathlib import Path
@@ -24,11 +24,14 @@ import profiles
 ALL_APPS = json.loads((ROOT / 'apps/apps.json').read_text())
 
 
+# Handles for variables created while EVOKER is loaded, 4 bytes of RAM each.
+SPARE_HANDLES = 1000
+
 LLVM_TOOLS = ['ld.lld', 'llvm-objcopy', 'llvm-objdump', 'llvm-nm']
 CC = None
 
 # The launcher runs in place inside the resident core, so it keeps the flat
-# layout with writable data in the image. api/app.ld is for EV2I apps only.
+# layout with writable data in the image. api/app.ld is for apps.
 LAUNCHER_LD = """SECTIONS {
   . = 0;
   .text : { *(.text.entry) *(.text*) *(.rodata*) *(.data*) *(.bss*) }
@@ -136,43 +139,39 @@ def build_launcher(src, out):
         raise SystemExit('compile with -mcpu=cortex-m33+nodsp')
 
 
-def build_app(src, out):
-    """Compile one app with build_app.py and return its validated EV2I bytes."""
-    src_path = (ROOT / src).resolve()
-    out_path = Path(out).resolve()
-    out_path.unlink(missing_ok=True)
-    run([sys.executable, str(TOOLS / 'build_app.py'), str(src_path), str(out_path), '--cc', CC])
+def build_app_loader(out, defines=()):
+    """Compile sdk/app_loader.c as a position-independent blob for the core."""
+    obj, elf = BUILD / 'app_loader.o', BUILD / 'app_loader.elf'
+    run([CC, '-mcpu=cortex-m33+nodsp', '-mthumb', '-mfloat-abi=soft', '-Os', '-fPIC',
+         '-msingle-pic-base', '-mpic-register=r9', '-ffreestanding', '-fno-builtin',
+         '-fno-tree-loop-distribute-patterns', '-fvisibility=hidden',
+         '-fno-stack-protector', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
+         *defines, '-I', str(API), '-c', str(RUNTIME / 'app_loader.c'), '-o', str(obj)])
+    script = BUILD / 'launcher.ld'
+    run(['ld.lld', '-T', str(script), '--entry=app_run', '-o', str(elf), str(obj)])
+    run(['llvm-objcopy', '-O', 'binary', str(elf), str(out)])
+    if 'R_ARM_ABS32' in run(['llvm-objdump', '-r', str(obj)]).stdout:
+        raise SystemExit('app_loader.c must not store addresses')
+    size = Path(out).stat().st_size
+    if size > evopack.APP_LOADER_MAX:
+        raise SystemExit(f'app loader is {size:#x} bytes, max {evopack.APP_LOADER_MAX:#x}')
+    return size
+
+
+def build_app(app):
+    """Compile one bundled app and return its .evapp file."""
+    name = app['name']
+    src = ROOT / 'apps' / name / f'{name}.c'
+    if not src.exists():
+        raise SystemExit(f'missing source for selected app {name}: {src}')
+    out = BUILD / f'{name}.bin'
+    out.unlink(missing_ok=True)
+    run([sys.executable, str(TOOLS / 'build_app.py'), str(src), str(out), '--cc', CC])
     try:
-        data = out_path.read_bytes()
-        evopack.validate_ev2i_file(data)
+        return evopack.build_app_package(out.read_bytes(), app['title'], app['desc'],
+                                         app.get('icon', '00ff81818181ff00'))
     except (OSError, ValueError) as exc:
-        raise SystemExit(f'build_app.py produced no valid EV2I image for {src}: {exc}') from exc
-    return data
-
-
-def select_archive_apps(sizes):
-    """Choose apps to install in archive slots from {app id: EV2I file size}.
-
-    Picks up to five of the largest apps whose EVAP v2 package fits the archive
-    bound, always leaving at least one app resident. Keeps the input order.
-    """
-    candidates = [
-        app_id for app_id, size in sizes.items()
-        if size <= evopack.EV2I_MAX_SIZE
-        and evopack.APP_HEADER_SIZE + size <= evopack.APP_PACKAGE_MAX
-    ]
-    count = min(5, max(0, len(sizes) - 1))
-    chosen = set(sorted(candidates, key=lambda a: (-sizes[a], a))[:count])
-    return [app_id for app_id in sizes if app_id in chosen]
-
-
-def check_sdk_offsets():
-    """Reject SDK sources whose DYNAMIC_OFF disagrees with evopack's layout."""
-    for path in sorted(RUNTIME.glob('*.S')):
-        for value in re.findall(r'^\s*\.equ\s+DYNAMIC_OFF\s*,\s*(\w+)', path.read_text(), re.M):
-            if int(value, 0) != evopack.DYNAMIC_OFF:
-                raise SystemExit(f'{path.name} has DYNAMIC_OFF {value}, '
-                                 f'expected {evopack.DYNAMIC_OFF:#x}')
+        raise SystemExit(f'build_app.py produced no valid app for {name}: {exc}') from exc
 
 
 def parse_selection(args):
@@ -195,8 +194,8 @@ def parse_selection(args):
         chosen = [a for a in ALL_APPS if a['name'] in wanted_set]
     if not chosen:
         raise SystemExit('select at least one app')
-    if len(chosen) > evopack.MAX_APPS:
-        raise SystemExit(f'too many apps (max {evopack.MAX_APPS})')
+    if len(chosen) > evopack.CATALOG_CAPACITY:
+        raise SystemExit(f'too many apps (max {evopack.CATALOG_CAPACITY})')
     return chosen
 
 
@@ -301,13 +300,111 @@ def build_alloc_payload():
            '    ldr     r3, [r5, #28]',
            '    blx     r3',
            'no_guard:',
+           '    @ The OS packs the downward heap below its handle table, so the resident',
+           '    @ would move whenever the table or a block above it changes size.',
+           '    @ First the table: hold spare handles while the resident gets the lowest',
+           '    @ one, then free them. The table keeps its size, and every variable made',
+           f'    @ later reuses one. The table only grows again after {SPARE_HANDLES} of them.',
+           '    @ Each spare block holds the handle of the one before.',
+           '    movs    r7, #0',
+           f'    movw    r6, #{SPARE_HANDLES}',
+           'spare_take:',
+           '    movs    r0, #1',
+           '    movs    r1, #4',
+           '    ldr     r3, [r5, #28]',
+           '    blx     r3',
+           '    cbz     r0, spare_taken',
+           '    mov     r8, r0',
+           '    ldr     r3, [r5, #32]',
+           '    blx     r3',
+           '    str     r7, [r0]',
+           '    mov     r7, r8',
+           '    subs    r6, r6, #1',
+           '    bne     spare_take',
+           'spare_taken:',
            '    @ Allocate the resident from the downward heap (type 3).',
            '    ldr     r0, [r5, #40]',
            '    mov     r1, r10',
            '    ldr     r3, [r5, #28]',
            '    blx     r3',
            '    str     r0, [r4, #0]',
-           '    cbz     r0, si_fail',
+           'spare_give:',
+           '    cbz     r7, spare_given',
+           '    mov     r0, r7',
+           '    ldr     r3, [r5, #32]',
+           '    blx     r3',
+           '    mov     r8, r7',
+           '    ldr     r7, [r0]',
+           '    mov     r0, r8',
+           '    ldr     r3, [r5, #24]',
+           '    blx     r3',
+           '    b       spare_give',
+           'spare_given:',
+           '    ldr     r0, [r4, #0]',
+           '    cmp     r0, #0',
+           '    beq     si_fail',
+           '    ldr     r3, [r5, #32]',
+           '    blx     r3',
+           '    @ Then the blocks above, such as the file index, which shrinks when a',
+           '    @ file is deleted: slide them below the resident. A block is its size in',
+           '    @ words, its handle, then data; the handle holds the data address. Leave',
+           '    @ everything alone unless each block up to the table looks like that.',
+           '    movw    r6, #0xB214                     @ heap state',
+           '    movt    r6, #0x2009',
+           '    ldr     r7, [r6, #48]                   @ handle table',
+           '    sub.w   r8, r0, #8                      @ resident block',
+           '    ldr.w   r9, [r8]',
+           '    lsl.w   r9, r9, #2                      @ its bytes',
+           '    add.w   r10, r8, r9                     @ first block above',
+           '    mov     r1, r10',
+           'lift_check:',
+           '    cmp     r1, r7',
+           '    beq     lift_checked',
+           '    bhi     lift_done',
+           '    ldrd    r2, r3, [r1]',
+           '    cmp     r2, #2',
+           '    bls     lift_done',
+           '    sub.w   r12, r3, r7                     @ also rejects handles below it',
+           '    cmp.w   r12, #0x4000',
+           '    bhs     lift_done',
+           '    tst     r3, #3',
+           '    bne     lift_done',
+           '    ldr.w   r12, [r3]',
+           '    sub.w   r12, r12, #8',
+           '    cmp     r12, r1',
+           '    bne     lift_done',
+           '    sub.w   r12, r7, r1',
+           '    cmp.w   r2, r12, lsr #2',
+           '    bhi     lift_done',
+           '    add.w   r1, r1, r2, lsl #2',
+           '    b       lift_check',
+           'lift_checked:',
+           '    cmp     r10, r7',
+           '    beq     lift_done',
+           '    mrs     r11, primask',
+           '    cpsid   i',
+           '    mov     r1, r10',
+           'lift_handles:',
+           '    ldrd    r2, r3, [r1]',
+           '    ldr.w   r12, [r3]',
+           '    sub.w   r12, r12, r9',
+           '    str.w   r12, [r3]',
+           '    add.w   r1, r1, r2, lsl #2',
+           '    cmp     r1, r7',
+           '    bne     lift_handles',
+           'lift_copy:',
+           '    ldr     r2, [r10], #4',
+           '    str     r2, [r8], #4',
+           '    cmp     r10, r7',
+           '    bne     lift_copy',
+           '    ldr     r3, [r4, #0]',
+           '    lsr.w   r2, r9, #2',
+           '    strd    r2, r3, [r8]',
+           '    add.w   r12, r8, #8',
+           '    str.w   r12, [r3]',
+           '    msr     primask, r11',
+           'lift_done:',
+           '    ldr     r0, [r4, #0]',
            '    ldr     r3, [r5, #32]',
            '    blx     r3',
            '    str     r0, [r4, #4]',
@@ -327,7 +424,6 @@ def build_core(launcher_size):
     if launcher_size > evopack.LAUNCHER_MAX:
         raise SystemExit(f'launcher size {launcher_size:#x} exceeds reserved '
                          f'{evopack.LAUNCHER_MAX:#x}')
-    check_sdk_offsets()
     runtime = (RUNTIME / 'runtime.S').read_text()
     extra = (RUNTIME / 'runtime_extra.S').read_text()
     runtime = runtime.replace('.include "sdk/runtime_extra.S"', extra)
@@ -336,9 +432,6 @@ def build_core(launcher_size):
     lines.append(f'    .org 0x{evopack.LAUNCHER_OFF:X}')
     lines.append('launcher_entry:')
     lines.append('    .incbin "evoker/build/launcher.bin"')
-    lines.append(f'    .org 0x{evopack.DYNAMIC_OFF:X}')
-    lines.append('    .p2align 2')
-    lines.append((RUNTIME / 'dynamic.S').read_text())
     lines.append(f'    .org 0x{evopack.RESOLVER_OFF:X}')
     lines.append((RUNTIME / 'resolver.S').read_text())
     lines.append(f'    .org 0x{evopack.HEADER_OFF:X}')
@@ -361,6 +454,11 @@ def build_core(launcher_size):
     lines.append('    .org 0x7020')
     lines.append('fw_profiles_data:')
     lines.append('    .incbin "evoker/build/fw_profiles.bin"')
+    lines.append(f'    .org 0x{evopack.APP_LOADER_OFF:X}')
+    lines.append('    .p2align 2')
+    lines.append('    .thumb_func')
+    lines.append('app_loader:')
+    lines.append('    .incbin "evoker/build/app_loader.bin"')
     (BUILD / 'fw_profiles.bin').write_bytes(profiles.profile_bytes())
     resident_s = BUILD / 'resident_core.S'
     resident_s.write_text('\n'.join(lines) + '\n')
@@ -381,10 +479,10 @@ def build_core(launcher_size):
         'resident_header': evopack.HEADER_OFF,
         'app_catalog': evopack.CATALOG_OFF,
         'post_install': evopack.POST_INSTALL_OFF,
-        'dynamic_scan': evopack.DYNAMIC_OFF,
         'fw_resolve': evopack.RESOLVER_OFF,
         'fw_slots': 0x23F0,
         'api_checkpoint': evopack.PERSIST_API_CHECKPOINT_OFF,
+        'app_loader': evopack.APP_LOADER_OFF,
         'app_ptrs': evopack.APP_PTRS_OFF,
         'api_key_down': evopack.KEY_DOWN_OFF,
         'save_ps_block': evopack.SAVE_PS_OFF,
@@ -403,6 +501,16 @@ def build_core(launcher_size):
     return bytes(core)
 
 
+def build_doom():
+    """Build the Doom project and return its .evapp file."""
+    project = ROOT / 'apps/doom'
+    result = subprocess.run(['make', '-C', str(project), '-s', f'CC={CC}'],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SystemExit(f'Doom build failed:\n{result.stdout}{result.stderr}')
+    return evopack.validate_app_package((project / 'bin/doom.evapp').read_bytes())
+
+
 def file_entry(rel, data):
     return {'file': rel, 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
 
@@ -418,7 +526,7 @@ def package_output_dir(out_dir):
     return out
 
 
-def write_package(out_dir, selected, core, alloc, launcher_size):
+def write_package(out_dir, selected, core, alloc, launcher_size, doom=None):
     out = package_output_dir(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     for old in list(out.glob('evo*.8xpy2')) + [out / 'installtile.py']:
@@ -426,7 +534,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
             old.unlink()
     apps_dir = out / 'apps'
     apps_dir.mkdir(exist_ok=True)
-    for old in apps_dir.glob('*.bin'):
+    for old in [*apps_dir.glob('*.bin'), *apps_dir.glob('*.evapp')]:
         if old.is_file():
             old.unlink()
     assets_dir = out / 'assets'
@@ -454,28 +562,16 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         entry.pop('size', None)
 
     app_entries = []
-    built_sizes = {}
     for app in selected:
-        name = app['name']
-        src_path = ROOT / 'apps' / name / f'{name}.c'
-        if not src_path.exists():
-            raise SystemExit(f'missing source for selected app {name}: {src_path}')
-        bin_path = BUILD / f'{name}.bin'
-        data = build_app(f'apps/{name}/{name}.c', bin_path)
-        rel = f'apps/{name}.bin'
+        data = build_app(app)
+        rel = f"apps/{app['name']}.evapp"
         (out / rel).write_bytes(data)
-        built_sizes[name] = len(data)
         app_entries.append({
-            'id': name,
+            'id': app['name'],
             'title': app['title'],
             'desc': app['desc'],
-            'icon': app.get('icon', '00ff81818181ff00'),
             **file_entry(rel, data),
         })
-
-    # Keep the resident image small enough that Python's startup heap still fits.
-    # Archive apps are loaded from flash into the shared scratch region.
-    archive_order = select_archive_apps(built_sizes)
 
     package = {
         'format': evopack.PACKAGE_FORMAT,
@@ -484,18 +580,17 @@ def write_package(out_dir, selected, core, alloc, launcher_size):
         'alloc': file_entry('alloc_payload.bin', alloc),
         'assets': assets,
         'apps': app_entries,
-        'archive_apps': archive_order,
     }
+    if doom:
+        (out / 'apps/doom.evapp').write_bytes(doom)
+        package['doom'] = file_entry('apps/doom.evapp', doom)
     # Keep the package manifest compact and deterministic.
     (out / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
 
     # Reload and compose a full payload to validate the generated package.
     package = evopack.load_package(out)
-    ids = [a['id'] for a in package['apps']]
-    resident, _, _ = evopack.build_install_payload(out, package, ids)
-    resident_ids, archive_ids = evopack.partition_apps(package, ids)
-    print('package:', len(app_entries), 'apps,', len(archive_ids), 'archive,',
-          'resident', f'{len(resident):#x}', 'bytes')
+    resident, _, _ = evopack.build_install_payload(out, package)
+    print('package:', len(app_entries), 'apps, resident', f'{len(resident):#x}', 'bytes')
     return package
 
 
@@ -520,10 +615,14 @@ def main():
     build_launcher('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'))
     launcher_size = (BUILD / 'launcher.bin').stat().st_size
     print('launcher', launcher_size, 'bytes at', hex(evopack.LAUNCHER_OFF))
+    print('app loader', build_app_loader(BUILD / 'app_loader.bin'), 'bytes at',
+          hex(evopack.APP_LOADER_OFF))
     core = build_core(launcher_size)
     alloc = build_alloc_payload().read_bytes()
     print('core', f'{len(core):#x}', 'bytes; alloc payload', len(alloc), 'bytes')
-    write_package(args.out, selected, core, alloc, launcher_size)
+    doom = build_doom()
+    print('doom', len(doom), 'bytes')
+    write_package(args.out, selected, core, alloc, launcher_size, doom)
     print('built package for', ', '.join(a['name'] for a in selected))
 
 

@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "os": [
     "7.0.0.3996",
     "7.1.0.4421",
@@ -7,13 +7,13 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "605a9be6959ba2be49f612a8a4c9afb763ed76f23039adfb6199b799aa0eb3e8",
-    "size": 29312
+    "sha256": "480c1cc1b436b90c79d836204b0259ce5ed3c88354c1d1430b647c256ce4254d",
+    "size": 32256
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "32bd4cba7a15f89e456c0895abf884fa91111209ade9fc007753c834e33477a0",
-    "size": 664
+    "sha256": "c0252b74359b68e27b77a9aa8a34cb3388b10cdcbf962701b482c591dc25e542",
+    "size": 880
   },
   "assets": {
     "icon_n": {
@@ -34,98 +34,78 @@
       "id": "game2048",
       "title": "2048",
       "desc": "Slide and merge",
-      "icon": "7e425a5a5a5a427e",
-      "file": "apps/game2048.bin",
-      "sha256": "60e5b7a4c21bdff506ffeda6a08ceb11aaff4d8eb857c80f22345f19b75e8c97",
-      "size": 1676
+      "file": "apps/game2048.evapp",
+      "sha256": "15e01f357d42401e7f435f47855078697e8c0c7049cffccccf06e840f8db663c",
+      "size": 1924
     },
     {
       "id": "blocks",
       "title": "BLOCKS",
       "desc": "Falling blocks",
-      "icon": "0c0c3c3cf3f3ffff",
-      "file": "apps/blocks.bin",
-      "sha256": "22e082bef0b1f210bc28ca6f7728d02a088cedff27a68f90409b5511f5f68376",
-      "size": 4304
+      "file": "apps/blocks.evapp",
+      "sha256": "fb1b6993ec6107c0070378a2221fb6af8af59c04ce163db497fc64690071497c",
+      "size": 4676
     },
     {
       "id": "chess",
       "title": "CHESS",
       "desc": "Chess vs CPU",
-      "icon": "aa55aa55aa55aa55",
-      "file": "apps/chess.bin",
-      "sha256": "f6c441304f78ae96fb87ea8f0ebf75e42170c39a06d159713889709fbac11b25",
-      "size": 5824
+      "file": "apps/chess.evapp",
+      "sha256": "b4b13c8912418d5036bedd60a878f0862e21a6d8ea1e84453b82595f5237b31c",
+      "size": 6240
     },
     {
       "id": "connect4",
       "title": "CONNECT 4",
       "desc": "Four in a row",
-      "icon": "18ff81a5a5bdff42",
-      "file": "apps/connect4.bin",
-      "sha256": "4d272fc1025852a8a5a6cac0b653073b891bbf28c77a1f4ad51eefec516ef4b4",
-      "size": 1656
-    },
-    {
-      "id": "doomnano",
-      "title": "DOOM NANO",
-      "desc": "Raycast FPS, 2nd fires",
-      "icon": "81c3ff99ff7e5a24",
-      "file": "apps/doomnano.bin",
-      "sha256": "00454f2030443ce352fa226553ddc7e478a0ca81c7258e1eb7a928cc9f0536a1",
-      "size": 14656
+      "file": "apps/connect4.evapp",
+      "sha256": "cfd25a63f119ea461cea16a3fa966a94d7f29aad8c69fe1dc87b851ef46fcd0c",
+      "size": 1880
     },
     {
       "id": "fractals",
       "title": "FRACTALS",
       "desc": "Mandelbrot explorer",
-      "icon": "3c7ee7c3c3e77e3c",
-      "file": "apps/fractals.bin",
-      "sha256": "80593bc3a5c17e0d49a5c8bd0fd49bf62054b329071fa61b3ab574bb18ed132d",
-      "size": 2620
+      "file": "apps/fractals.evapp",
+      "sha256": "95c1c179e12979fd6dcda923ed9984a01173a9da2d1e5dc9acb01c4909c9be63",
+      "size": 2756
     },
     {
-      "id": "gameoflife",
+      "id": "life",
       "title": "LIFE",
       "desc": "Conway's Game of Life",
-      "icon": "00181806067e7e00",
-      "file": "apps/gameoflife.bin",
-      "sha256": "8af47a05e0a825b7f6a9b01d09f91bccf34fc4cfe33515d5129600606dc5bdd3",
-      "size": 1736
+      "file": "apps/life.evapp",
+      "sha256": "0665952200f271dd9f317a5b4fa49d69b17ac433989f234cd39b44db1367d003",
+      "size": 1836
     },
     {
       "id": "mines",
       "title": "MINES",
       "desc": "Minesweeper",
-      "icon": "185a3cffff3c5a18",
-      "file": "apps/mines.bin",
-      "sha256": "56a8b2a951ab280e51ccacd7ce86d2121fcff14b61e5fa1b48edf9d47878d6cc",
-      "size": 2912
+      "file": "apps/mines.evapp",
+      "sha256": "9b5a1dade9182e5bb2fcc2af0609c664f3e6da83edb1e786214a07c65f8bdbb8",
+      "size": 3192
     },
     {
       "id": "pong",
       "title": "PONG",
       "desc": "Paddle duel vs CPU",
-      "icon": "0002024280808000",
-      "file": "apps/pong.bin",
-      "sha256": "af6063dfae1b89c0d2eea21984a6fafed88a27163c7472a4717373e787d0480a",
-      "size": 2148
+      "file": "apps/pong.evapp",
+      "sha256": "86bf4cded3b5ec28412b671985cbf37b05d32ce777c76679f9acf5e4d379cd7c",
+      "size": 2344
     },
     {
       "id": "snake",
       "title": "SNAKE",
       "desc": "Arcade classic",
-      "icon": "0078487e427e0000",
-      "file": "apps/snake.bin",
-      "sha256": "00549e04e953e114351ecf0651059cc2753ac4f5a26bf3871dba887205b04b74",
-      "size": 5036
+      "file": "apps/snake.evapp",
+      "sha256": "fa1db76040bfc92c0701e56023736259944e6f595b473b251f097a59531b3132",
+      "size": 5236
     }
   ],
-  "archive_apps": [
-    "blocks",
-    "chess",
-    "doomnano",
-    "mines",
-    "snake"
-  ]
+  "doom": {
+    "file": "apps/doom.evapp",
+    "sha256": "227ba29ee6413d8479528cea7ddac86749c5a99fb3d675c3bcbfcd2bb54620ef",
+    "size": 235484
+  }
 }

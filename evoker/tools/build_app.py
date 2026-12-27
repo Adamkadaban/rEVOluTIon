@@ -1,9 +1,14 @@
-"""Build one freestanding ARM app."""
+"""Compile and link EVOKER apps.
+
+As a program, builds one source file. api/project.py uses the same functions for
+Makefile projects.
+"""
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 if __package__:
@@ -12,69 +17,85 @@ else:
     import evimg
 
 API = Path(__file__).resolve().parents[2] / "api"
-GCC_RUNTIME_PROBE = ("-mcpu=cortex-m33+nodsp", "-mthumb", "-mfloat-abi=soft")
+COMPILERS = ("arm-none-eabi-gcc", "arm-linux-gnueabihf-gcc")
+LINKERS = ("ld.lld", "ld.lld-19", "arm-none-eabi-ld", "arm-linux-gnueabihf-ld")
+CXX_SUFFIXES = (".cpp", ".cc", ".cxx", ".C")
+
+# Code reads every address from a table in RAM (r9), so it can run from any
+# place in the archive. The Evo's Cortex-M33 has no FPU and no DSP instructions.
+FLAGS = ("-mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft "
+         "-fPIC -msingle-pic-base -mpic-register=r9 -mno-pic-data-is-text-relative "
+         "-fvisibility=hidden -Os -ffreestanding -ffunction-sections -fdata-sections "
+         "-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables "
+         "-fno-common").split()
+CXX_FLAGS = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
+INCLUDES = [x for d in (API, API / "include", API / "include" / "c++") for x in ("-I", str(d))]
 
 
-def find_libgcc(cc, flags=()):
-    """Return the compiler runtime archive needed for shared ABI helpers."""
-    probes = []
-    if cc:
-        probes.append((str(cc), list(flags)))
-    for name in ("arm-none-eabi-gcc", "arm-linux-gnueabihf-gcc"):
-        path = shutil.which(name)
-        if path:
-            probes.append((path, list(GCC_RUNTIME_PROBE)))
-    for probe, probe_flags in probes:
-        try:
-            out = subprocess.check_output(
-                [probe, *probe_flags, "-print-libgcc-file-name"],
-                text=True, stderr=subprocess.DEVNULL,
-            ).strip()
-        except (OSError, subprocess.CalledProcessError):
-            continue
-        if out and Path(out).is_file():
-            return out
-    if cc and "clang" in Path(str(cc)).name:
-        try:
-            resource = Path(subprocess.check_output(
-                [str(cc), "--print-resource-dir"], text=True,
-                stderr=subprocess.DEVNULL).strip())
-        except (OSError, subprocess.CalledProcessError):
-            resource = None
-        if resource:
-            matches = sorted((resource / "lib").glob("*/libclang_rt.builtins.a"))
-            for match in matches:
-                if "arm" in match.parent.name:
-                    return str(match)
-    return None
+class BuildError(Exception):
+    pass
+
+
+def _find(explicit, candidates, missing):
+    if explicit:
+        found = shutil.which(str(explicit))
+        if not found:
+            raise BuildError(f"{explicit} not found")
+        return found
+    for name in candidates:
+        found = shutil.which(name)
+        if found:
+            return found
+    raise BuildError(missing)
+
+
+def find_cc(explicit=None):
+    cc = _find(explicit or os.getenv("CC"), COMPILERS,
+               "no ARM compiler found; install arm-none-eabi-gcc or set CC")
+    if "clang" in Path(cc).name.lower():
+        raise BuildError("Clang cannot build Evo apps; install arm-none-eabi-gcc or set CC")
+    return cc
+
+
+def find_ld(explicit=None):
+    return _find(explicit or os.getenv("LD"), LINKERS,
+                 "no ARM linker found; install lld or arm-none-eabi-binutils")
+
+
+def find_libgcc(cc):
+    out = subprocess.check_output([cc, *FLAGS, "-print-libgcc-file-name"], text=True).strip()
+    if not Path(out).is_file():
+        raise BuildError(f"{cc} has no compiler runtime library")
+    return out
+
+
+def compile_source(cc, source, obj, options=(), cxx_options=()):
+    """Compile one C, C++ or assembly file."""
+    language = []
+    if Path(source).suffix in CXX_SUFFIXES:
+        language = [*CXX_FLAGS, *options, *cxx_options]
+    elif Path(source).suffix == ".c":
+        language = ["-std=gnu11", *options]
+    subprocess.run([cc, *FLAGS, *INCLUDES, *language, "-c", str(source), "-o", str(obj)], check=True)
+
+
+def link_app(cc, ld, objects, elf, entry, heap_min=0, stack_size=evimg.DEFAULT_STACK, flags=0):
+    """Link objects and return the app image."""
+    subprocess.run([ld, "--emit-relocs", "--gc-sections", "-T", str(API / "app.ld"),
+                    "-z", "noexecstack", "--entry", entry, "-o", str(elf), *map(str, objects), find_libgcc(cc)],
+                   check=True)
+    return evimg.from_elf(Path(elf).read_bytes(), heap_min, stack_size, flags)
 
 
 def build_app(source, output, cc=None, keep_temp=False, ld=None):
-    cc = str(cc or os.getenv("CC") or shutil.which("arm-none-eabi-gcc") or "clang")
-    ld = ld or shutil.which("ld.lld") or shutil.which("ld.lld-19") or "arm-none-eabi-ld"
-    flags = ("-mthumb -mfloat-abi=soft -Os -fno-pic -fno-pie -ffreestanding "
-             "-ffunction-sections -fdata-sections -fno-stack-protector "
-             "-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-common").split()
-    if "clang" in Path(cc).name:
-        flags += ["--target=armv8m.main-none-eabi", "-mcpu=cortex-m33+nodsp+nofp", "-mno-movt"]
-    else:
-        flags += ["-mcpu=cortex-m33+nodsp", "-mword-relocations"]
-    if Path(source).suffix in (".cpp", ".cc", ".cxx", ".C"):
-        flags += ["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
+    """Build a single-file app with `EVO_ENTRY` or `_start`, without the C library."""
+    cc, ld = find_cc(cc), find_ld(ld)
     tmp = Path(tempfile.mkdtemp(dir=Path(output).resolve().parent))
     try:
-        obj, elf = tmp/"app.o", tmp/"app.elf"
-        subprocess.run([cc, *flags, "-I", API, "-I", API / "include",
-                        "-I", API / "include" / "c++", "-c", source, "-o", obj],
-                       env=dict(os.environ, TMPDIR=str(tmp)), check=True)
+        obj = tmp / "app.o"
+        compile_source(cc, source, obj)
         entry = evimg.object_entry(obj.read_bytes())
-        runtime = find_libgcc(cc, flags)
-        link = [ld, "--emit-relocs", "--gc-sections", "-T", API/"app.ld",
-                "--entry", entry, "-o", elf, obj]
-        if runtime:
-            link.append(runtime)
-        subprocess.run(link, check=True)
-        data = evimg.build_ev2i_from_elf(elf.read_bytes())
+        data = link_app(cc, ld, [obj], tmp / "app.elf", entry)
         Path(output).write_bytes(data)
         return data
     finally:
@@ -91,7 +112,8 @@ if __name__ == "__main__":
     parser.add_argument("--cc")
     parser.add_argument("--ld")
     parser.add_argument("--keep-temp", action="store_true")
+    args = parser.parse_args()
     try:
-        build_app(**vars(parser.parse_args()))
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        parser.error(str(exc))
+        build_app(**vars(args))
+    except (BuildError, OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"error: {exc}")

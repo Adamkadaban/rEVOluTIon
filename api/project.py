@@ -1,10 +1,10 @@
 """Project adapter for Evo app builds.
 
-The project Makefile sets NAME, TITLE, DESCRIPTION, ICON, CFLAGS, CXXFLAGS,
-EXTRA_CFLAGS, APP_SOURCES and USE_LIBC, then includes api/project.mk.
-Sources are discovered recursively under src/ when APP_SOURCES is empty.
-USE_LIBC=auto enables the C runtime when an app object defines main().
+The project Makefile sets the variables listed in api/README.md and includes
+api/project.mk. Sources are discovered recursively under src/ when APP_SOURCES
+is empty. USE_LIBC=auto enables the C runtime when an app object defines main().
 """
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import re
@@ -24,12 +24,8 @@ package = image.with_suffix(".evapp")
 work = Path("build") / name
 
 sys.path.insert(0, str(tools))
+import build_app  # noqa: E402
 import evimg  # noqa: E402
-from build_app import find_libgcc  # noqa: E402
-
-
-def run(*args):
-    subprocess.run(args, check=True)
 
 
 def discover(root):
@@ -37,35 +33,6 @@ def discover(root):
         return []
     return sorted(p for p in root.rglob("*")
                   if p.suffix in {".c", ".cpp", ".cc", ".cxx", ".S", ".s"} and p.is_file())
-
-
-def find_cc():
-    if env.get("CC"):
-        parts = shlex.split(env["CC"])
-        found = shutil.which(parts[0]) if parts else None
-        if not found:
-            sys.exit(f"CC compiler not found: {env['CC']}")
-        return found
-    for candidate in ("arm-none-eabi-gcc", "arm-linux-gnueabihf-gcc", "clang"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    sys.exit("No ARM C compiler found; install arm-none-eabi-gcc or set CC")
-
-
-def find_ld():
-    explicit = env.get("LD")
-    if explicit:
-        parts = shlex.split(explicit)
-        found = shutil.which(parts[0]) if parts else None
-        if not found:
-            sys.exit(f"LD linker not found: {explicit}")
-        return found
-    for candidate in ("ld.lld", "ld.lld-19", "arm-none-eabi-ld", "arm-linux-gnueabihf-ld"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    sys.exit("No ARM linker found; install lld or arm-none-eabi-binutils")
 
 
 def find_objcopy():
@@ -103,97 +70,91 @@ def normalize_cpp_main(path, source):
     objcopy = find_objcopy()
     if not objcopy:
         sys.exit("C++ main() with this compiler needs llvm-objcopy or arm-none-eabi-objcopy")
-    run(objcopy, "--redefine-sym", f"{mangled[0]}=main", str(path))
+    subprocess.run([objcopy, "--redefine-sym", f"{mangled[0]}=main", str(path)], check=True)
+
+
+def number(key, default):
+    try:
+        value = int(env.get(key) or default, 0)
+    except ValueError:
+        sys.exit(f"{key} must be a number")
+    if value < 0 or value % 4:
+        sys.exit(f"{key} must be a multiple of 4")
+    return value
 
 
 def build():
-    app_sources = ([Path(p) for p in shlex.split(env.get("APP_SOURCES", ""))]
-                   or discover(Path("src")))
-    if not app_sources:
+    sources = [Path(p) for p in shlex.split(env.get("APP_SOURCES", ""))] or discover(Path("src"))
+    if not sources:
         sys.exit("No app sources found under src/ or APP_SOURCES")
     mode = env.get("USE_LIBC", "auto")
     if mode not in ("auto", "0", "1"):
         sys.exit("USE_LIBC must be auto, 0 or 1")
+    heap_min, stack_size = number("HEAP_MIN", "0"), number("STACK_SIZE", hex(evimg.DEFAULT_STACK))
+    flags = evimg.FLAG_DIRECT_SCREEN if env.get("DIRECT_SCREEN", "0") == "1" else 0
 
-    cc = find_cc()
-    extra_c = shlex.split(env.get("CFLAGS", "")) + shlex.split(env.get("EXTRA_CFLAGS", ""))
+    cc, ld = build_app.find_cc(), build_app.find_ld()
+    extra = shlex.split(env.get("CFLAGS", "")) + shlex.split(env.get("EXTRA_CFLAGS", ""))
     extra_cxx = shlex.split(env.get("CXXFLAGS", ""))
-    if "clang" in Path(cc).name.lower():
-        flags = ["--target=armv8m.main-none-eabi", "-mcpu=cortex-m33+nodsp+nofp", "-mno-movt"]
-    else:
-        flags = ["-mcpu=cortex-m33+nodsp", "-mword-relocations"]
-    flags += ("-mthumb -mfloat-abi=soft -Os -fno-pic -fno-pie -ffreestanding "
-              "-ffunction-sections -fdata-sections -fno-stack-protector "
-              "-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-common").split()
-    flags += ["-I", str(api), "-I", str(api / "include"), "-I", str(api / "include" / "c++")]
-
     work.mkdir(parents=True, exist_ok=True)
-    app_objects = []
-    for i, source in enumerate(app_sources):
-        obj = work / f"app_{i}_{source.stem}.o"
-        options = []
-        if source.suffix == ".c":
-            options += ["-std=gnu11"] + extra_c
-        elif source.suffix in (".cpp", ".cc", ".cxx"):
-            options += ["-std=gnu++17", "-fno-exceptions", "-fno-rtti",
-                        "-fno-threadsafe-statics"] + extra_c + extra_cxx
-        run(cc, *flags, *options, "-c", str(source), "-o", str(obj))
-        if mode != "0":
+
+    def compile_all(sources, prefix, options):
+        objects = [work / f"{prefix}{i}_{source.stem}.o" for i, source in enumerate(sources)]
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            list(pool.map(lambda job: build_app.compile_source(cc, *job, options, extra_cxx),
+                          zip(sources, objects)))
+        return objects
+
+    objects = compile_all(sources, "app_", extra)
+    if mode != "0":
+        for obj, source in zip(objects, sources):
             normalize_cpp_main(obj, source)
-        app_objects.append(obj)
-
-    if mode == "auto":
-        runtime = any("main" in object_symbols(obj) for obj in app_objects)
-    else:
-        runtime = mode == "1"
-
-    objects = list(app_objects)
+    runtime = mode == "1" or mode == "auto" and any("main" in object_symbols(o) for o in objects)
     if runtime:
-        if not (api / "crt0.S").exists():
-            sys.exit("Missing api/crt0.S")
-        crt_obj = work / "crt0.o"
-        run(cc, *flags, "-c", str(api / "crt0.S"), "-o", str(crt_obj))
-        libc_objs = []
-        libc_flags = flags + ["-I", str(api / "libc")]
-        for source in discover(api / "libc"):
-            obj = work / f"libc_{source.stem}.o"
-            run(cc, *libc_flags, "-std=gnu11", *extra_c, "-c", str(source), "-o", str(obj))
-            libc_objs.append(obj)
-        objects = [crt_obj, *app_objects, *libc_objs]
+        libc = [api / "crt0.S", *discover(api / "libc")]
+        objects = compile_all(libc, "libc_", [*extra, "-I", str(api / "libc")]) + objects
 
-    ld = find_ld()
-    elf = work / "app.elf"
-    link = [ld, "--emit-relocs", "--gc-sections", "-T", str(api / "app.ld"),
-            "--entry", "_start" if runtime else "app_main", *map(str, objects),
-            "-o", str(elf)]
-    runtime_archive = find_libgcc(cc, flags)
-    if runtime_archive:
-        link.append(runtime_archive)
-    run(*link)
-
+    data = build_app.link_app(cc, ld, objects, work / "app.elf",
+                              "_start" if runtime else "app_main", heap_min, stack_size, flags)
+    h = evimg.validate(data)
+    print(f"{name}: {h['text_size']} bytes of code and constants, {h['data_size']} data + "
+          f"{h['bss_size']} BSS in RAM")
     image.parent.mkdir(parents=True, exist_ok=True)
-    image.write_bytes(evimg.build_ev2i_from_elf(elf.read_bytes()))
+    image.write_bytes(data)
 
 
-if len(sys.argv) < 2 or sys.argv[1] not in ("image", "package", "clean"):
-    sys.exit("usage: project.py image|package|clean")
+def pack():
+    build()
+    cmd = [sys.executable, str(tools / "pack_app.py"), str(image), str(package),
+           "--title=" + env.get("TITLE", name), "--desc=" + env.get("DESCRIPTION", "")]
+    if env.get("ICON"):
+        cmd.append("--icon=" + env["ICON"])
+    subprocess.run(cmd, check=True)
 
-if sys.argv[1] == "clean":
+
+def install():
+    pack()
+    cmd = [sys.executable, str(api.parent / "installer" / "install.py"), "--app", str(package)]
+    for spec in shlex.split(env.get("FILES", "")):
+        cmd += ["--file", spec]
+    if env.get("FILE_NAME"):
+        cmd += ["--name", env["FILE_NAME"]]
+    sys.exit(subprocess.run(cmd).returncode)
+
+
+def clean():
     for path in (image, package):
         path.unlink(missing_ok=True)
     if work.exists():
         shutil.rmtree(work)
-elif sys.argv[1] == "image":
-    build()
-    if image.read_bytes()[:4] != b"EV2I":
-        sys.exit("Expected EV2I; update SDK tools")
-else:
-    if not image.exists():
-        build()
-    icon = env.get("ICON")
-    cmd = [sys.executable, str(tools / "pack_app.py"), str(image), str(package),
-           "--title=" + env.get("TITLE", env["NAME"]),
-           "--desc=" + env.get("DESCRIPTION", "")]
-    if icon:
-        cmd.append("--icon=" + icon)
-    run(*cmd)
+
+
+actions = {"image": build, "package": pack, "install": install, "clean": clean}
+if len(sys.argv) != 2 or sys.argv[1] not in actions:
+    sys.exit("usage: project.py " + "|".join(actions))
+try:
+    actions[sys.argv[1]]()
+except (build_app.BuildError, ValueError) as exc:
+    sys.exit(f"error: {exc}")
+except subprocess.CalledProcessError as exc:
+    sys.exit(exc.returncode)

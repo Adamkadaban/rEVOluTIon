@@ -1,11 +1,6 @@
-ENTRY(reset)
 SECTIONS {
-  . = 0x10000000;
-  .vectors : { KEEP(*(.vectors)) }
-  .text : { *test_loader.o(.text*) }
-  .rodata : { *(.rodata*) }
-  .data : { *(.data*) }
-  .bss : { *(.bss*) *(COMMON) }
-  . = 0x10200000;
-  .resident : { *layout.o(.text) }
+  .text 0x10000000 : { KEEP(*(.vectors)) *(.text* .rodata*) . = ALIGN(4); *(.data*) }
+  .resident 0x10100000 : { KEEP(*(.resident)) }
+  .bss 0x38000000 (NOLOAD) : { *(.bss* COMMON) }
+  stack_top = 0x38200000;
 }

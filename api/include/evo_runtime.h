@@ -30,7 +30,7 @@ size_t evo_heap_largest_free(void);
  * '\t' moves to the next multiple of 8, '\b' moves back one cell and '\f'
  * clears. Text wraps at the right edge and scrolls the screen at the bottom.
  *
- * Nothing is cleared at startup; call evo_console_clear() for a blank screen.
+ * The screen is white when an app starts.
  * With auto-present on (the default), each output call presents the rows it
  * changed. Turn it off when drawing whole frames with api->present(). */
 #define EVO_CONSOLE_CELL_W 8

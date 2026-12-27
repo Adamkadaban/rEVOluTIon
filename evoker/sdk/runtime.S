@@ -11,6 +11,7 @@
 .equ SAVE_PS_OFF, PERSIST_OFF + 0x3F80
 .equ SAVE_PS_WRITE_OFF, SAVE_PS_OFF + 0x08
 .equ SAVE_PS_READ_OFF, SAVE_PS_OFF + 0x10
+.equ APP_LOADER_OFF, 0x7280        @ branch table at the start of app_loader.c
 
 .equ HDR_MAGIC, 0
 .equ HDR_VERSION, 4
@@ -44,9 +45,8 @@ event_entry:
     str     r0, [r4, #4]
     adr.w   r4, rt_save_loaded
     str     r0, [r4]
-    adr.w   r4, rt_dyn_active
+    adr.w   r4, rt_app_active
     str     r0, [r4]
-    str     r0, [r4, #4]          @ rt_app_active
     bl      fw_resolve
     cbz     r0, ev_other
     @ Drop any cached buffer handle/pointer from a previous session.
@@ -181,7 +181,7 @@ ri_set_fb:
     add     r2, r4, r2
     orr     r2, r2, #1
     str     r2, [r1, #96]         @ save_read
-    movs    r0, #5
+    movs    r0, #6
     str     r0, [r1, #104]
     movw    r2, #:lower16:PERSIST_API_CHECKPOINT_OFF
     movt    r2, #:upper16:PERSIST_API_CHECKPOINT_OFF
@@ -197,7 +197,14 @@ ri_set_fb:
     add     r2, r4, r2
     orr     r2, r2, #1
     str     r2, [r1, #128]
-    bl      dynamic_scan
+    movw    r2, #APP_LOADER_OFF + 9    @ file_find, file_write, file_delete
+    add     r2, r4, r2
+    str     r2, [r1, #132]
+    adds    r2, r2, #4
+    str     r2, [r1, #136]
+    adds    r2, r2, #4
+    str     r2, [r1, #140]
+    bl      app_loader             @ app_scan
 ri_done:
     pop     {r4-r6, pc}
 
@@ -315,70 +322,9 @@ gt_no_m:
     pop     {r4, r5, r6, pc}
 
 api_run_app:
-    push    {r3-r7, lr}
-    mov     r4, r0                 @ requested app index
-    adr.w   r12, start
-    movw    r3, #:lower16:HEADER_OFF
-    movt    r3, #:upper16:HEADER_OFF
-    add     r6, r12, r3            @ resident header
-    ldr     r5, [r6, #HDR_APP_COUNT] @ built-in count
-    cmp     r4, r5
-    bhs     ra_dynamic
-    adds    r3, r6, #HDR_APP_OFFSETS
-    ldr     r2, [r3, r4, lsl #2]   @ image start offset
-    cbz     r2, ra_fail
-    add     r7, r4, #1
-    cmp     r7, r5
-    bhs     ra_last_builtin
-    ldr     r1, [r3, r7, lsl #2]   @ next built-in image offset
-    b       ra_bounded
-ra_last_builtin:
-    ldr     r1, [r6, #HDR_ICON_N_OFF] @ first asset after built-ins
-ra_bounded:
-    subs    r1, r1, r2             @ bytes available to this image
-    blo     ra_fail
-    cmp     r1, #4
-    blo     ra_fail
-    add     r0, r12, r2
-    ldr     r2, [r0]
-    ldr     r3, =0x49325645        @ EV2I
-    cmp     r2, r3
-    bne     ra_legacy
-    cmp     r1, #32
-    blo     ra_fail
-    ldr     r2, [r0, #4]
-    ldr     r3, =0x00200002        @ header size 32, version 2
-    cmp     r2, r3
-    bne     ra_fail
-    bl      run_ev2i
-    b       ra_done
-ra_legacy:
-    orr     r1, r0, #1
-    adr.w   r0, api_table
-    blx     r1
-    b       ra_done
-ra_dynamic:
-    subs    r4, r4, r5             @ dynamic index
-    adr.w   r2, rt_dyn_count
-    ldr     r2, [r2]
-    cmp     r4, r2
-    bhs     ra_fail
-    adr.w   r12, start
-    movw    r3, #:lower16:CATALOG_OFF
-    movt    r3, #:upper16:CATALOG_OFF
-    add     r12, r12, r3
-    adds    r0, r4, r5             @ catalog index
-    add     r0, r0, r0, lsl #3    @ *9
-    lsls    r0, r0, #3            @ *72
-    add     r12, r12, r0
-    ldrb    r0, [r12, #65]         @ archive slot stored in catalog pad
-    bl      dynamic_run_slot
-    b       ra_done
-ra_fail:
-    movs    r0, #0
-ra_done:
-    pop     {r3-r7, pc}
-    .ltorg
+    adr.w   r1, backbuf_release + 1
+    adr.w   r2, backbuf_restore + 1
+    b.w     app_loader + 4         @ app_run
 
     .p2align 1
 fill_round:
@@ -642,13 +588,7 @@ font_ce:
     .p2align 2
     .org 0xF00
 api_table:
-    .space  0x84                  @ AppAPI v5 (132 bytes; v5 adds key_down)
-    .org    0xF84
-rt_scratch_handle:
-    .space  4
-rt_scratch_ptr:
-    .space  4
-
+    .space  0x90                  @ AppAPI v6 (144 bytes; v6 adds archive files)
     .org 0xFC0
 rt_os_fb:
     .space  4
@@ -674,11 +614,11 @@ rt_hold_at:
     .space  4
 rt_save_loaded:                   @ 0xFEC (RT_SAVE_LOADED_OFF in save_ps.S): bits 0..3 = slot cached
     .space  4
-rt_dyn_count:                     @ 0xFF0 (hardcoded in dynamic.S): archive apps found
+rt_files_gone:                    @ 0xFF0 (hardcoded in app_loader.c): deleted files are still listed
     .space  4
-rt_dyn_active:                    @ 0xFF4 (hardcoded in dynamic.S): dynamic app running
+rt_room_wanted:                   @ 0xFF4 (hardcoded in app_loader.c): a file did not fit
     .space  4
-rt_app_active:                    @ 0xFF8: EV2I loader guard
+rt_app_active:                    @ 0xFF8 (hardcoded in app_loader.c): an app is running
     .space  4
 
 @ ---------------------------------------------------------------------------

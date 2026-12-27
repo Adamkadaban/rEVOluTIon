@@ -20,7 +20,7 @@ jobs:
       - name: Install ARM toolchain and LLVM
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-linux-gnueabihf lld llvm
+          sudo apt-get install -y g++-arm-linux-gnueabihf lld llvm
           arm-linux-gnueabihf-gcc --version | head -1
           ld.lld --version
           llvm-objcopy --version | head -1
@@ -48,7 +48,7 @@ jobs:
               "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
               "installer", "evoker", "api", "apps", "examples", "jailbreak",
           ]
-          skip_parts = {".git", "build", "__pycache__"}
+          skip_parts = {".git", "build", "bin", "__pycache__"}
           with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
               for item in include:
                   path = root / item

@@ -283,7 +283,7 @@ def build_embedded_source(name, resident, alloc_bin, post_off, handle_off,
     """Self-contained low-memory installer: RLE/base64 resident in source.
 
     Used on type-18 builds (7.1) where the resident is core-only and the loader
-    allocates scratch lazily; the source stays small enough for Python App RAM.
+    runs apps from the archive; the source stays small enough for Python App RAM.
     """
     code = bytes(resident)
     packed = _rle_encode(code)

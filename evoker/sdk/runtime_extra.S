@@ -21,6 +21,13 @@ backbuf_acquire:
 bba_done:
     pop     {r4, pc}
 
+@ Get the back buffer again after an app that did without it.
+backbuf_restore:
+    push    {r4, lr}
+    bl      backbuf_acquire
+    bl      backbuf_refresh
+    pop     {r4, pc}
+
 backbuf_release:
     push    {r4, lr}
     adr.w   r4, rt_bb_handle
@@ -489,9 +496,14 @@ ast_bad:
     subs    r0, r0, #1
     pop     {r4, r5, r6, pc}
 
+@ Only for the launcher: it moves the heap, and a running app's memory with it.
 api_uninstall:
     push    {r4, lr}
+    adr.w   r4, rt_app_active
+    ldr     r4, [r4]
+    cbnz    r4, au_done
     bl      persist_uninstall
+au_done:
     pop     {r4, pc}
 
 api_ensure_persistent:

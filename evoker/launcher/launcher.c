@@ -25,7 +25,7 @@ typedef struct {
     char desc[40];
     u8 scale;
     u8 icon[8];
-    u8 pad[7]; /* pad[0]: archive slot for dynamic apps */
+    u8 pad[7]; /* used by app_loader.c */
 } AppCatalogEntry;
 typedef char evo_catalog_entry_size_check[
     (sizeof(AppCatalogEntry) == LAYOUT_CATALOG_ENTRY_SIZE) ? 1 : -1];

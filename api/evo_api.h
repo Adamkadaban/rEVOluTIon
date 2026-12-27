@@ -11,9 +11,9 @@ typedef signed int     s32;
 /* API table passed to app_main(AppAPI *api). Borrowed for the call; do not
  * modify it or retain table/fb pointers across launches.
  * `fb` is a 320x240 RGB565 back buffer (or direct OS surface on OOM).
- * Struct sizes: v3=124 B, v4=128 B, v5=132 B.
+ * Struct sizes: v3=124 B, v4=128 B, v5=132 B, v6=144 B.
  */
-#define EVO_API_VERSION 5u
+#define EVO_API_VERSION 6u
 #define EVO_NO_TRANSPARENT (-1)
 /* Text and draw_icon accept scales 1..EVO_TEXT_SCALE_MAX. */
 #define EVO_TEXT_SCALE_MAX 0x0fffffff
@@ -53,6 +53,13 @@ typedef struct AppAPI {
     int  (*ensure_persistent)(void);                    /* 120: legacy no-op, returns 1 */
     void (*present_rows)(u32 first, u32 rows);           /* 124 */
     int  (*key_down)(u16 key);                           /* 128 */
+    /* Archive files: names are 1..8 letters or digits, starting with a letter.
+     * file_find returns a direct pointer to the data in flash, valid until the
+     * app exits or the file is replaced, and stores its length; 0 if missing.
+     * Uploads from a computer: installer/install.py --file NAME=PATH. */
+    const void *(*file_find)(const char *name, u32 *size);                 /* 132 */
+    int  (*file_write)(const char *name, const void *data, u32 size);      /* 136: replace; 0 ok, -1 error, -2 full */
+    int  (*file_delete)(const char *name);              /* 140: 0 ok, -1 missing */
 } AppAPI;
 
 /* Raw key scancodes returned by wait_key()/poll_key(). */

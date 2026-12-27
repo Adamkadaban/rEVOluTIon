@@ -43,15 +43,7 @@ else
 fi
 
 # target NAME CC LD: build runtime and app, then launch it in QEMU.
-CFLAGS="-mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft -Os -fno-pic -fno-pie
- -mword-relocations -ffreestanding -ffunction-sections -fdata-sections
- -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-common
- -ffile-prefix-map=$ROOT/="
-CLANGFLAGS="--target=armv8m.main-none-eabi -mcpu=cortex-m33+nodsp+nofp -mthumb
- -mfloat-abi=soft -Os -fno-pic -fno-pie -mno-movt -ffreestanding
- -ffunction-sections -fdata-sections -fno-stack-protector
- -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-common
- -ffile-prefix-map=$ROOT/="
+MAP="-ffile-prefix-map=$ROOT/="
 GCC=arm-none-eabi-gcc
 LIBGCC=$($GCC -mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft -print-libgcc-file-name)
 
@@ -66,7 +58,7 @@ target() {
             APP_SOURCES="$HERE/app_main.cpp $HERE/app_c.c" CFLAGS="$flags" \
             python3 "$API/project.py" image
     )
-    python3 "$HERE/ev2i_split.py" "$dir/project/bin/test.bin" "$dir"
+    cp "$dir/project/bin/test.bin" "$dir"
     $GCC -mcpu=cortex-m33+nodsp -mthumb -I"$dir" -c "$HERE/sim_payload.S" -o "$dir/payload.o"
     $GCC -mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft -O1 -ffreestanding -Wall \
         -c "$HERE/sim_loader.c" -o "$dir/loader.o"
@@ -79,12 +71,11 @@ target() {
     echo "output matches expected.txt"
 }
 
-target gcc-bfd "$GCC" "$CFLAGS" arm-none-eabi-ld
-target gcc-O3 "$GCC" "$CFLAGS -O3" arm-none-eabi-ld
-if command -v clang >/dev/null; then target clang-bfd clang "$CLANGFLAGS" arm-none-eabi-ld; fi
+target gcc-bfd "$GCC" "$MAP" arm-none-eabi-ld
+target gcc-O3 "$GCC" "$MAP -O3" arm-none-eabi-ld
 LLD=$(command -v ld.lld || command -v ld.lld-19 || true)
 if [ -n "$LLD" ]; then
-    target gcc-lld "$GCC" "$CFLAGS" "$LLD"
+    target gcc-lld "$GCC" "$MAP" "$LLD"
 else
     echo "== target: ld.lld SKIPPED (not installed)"
 fi
