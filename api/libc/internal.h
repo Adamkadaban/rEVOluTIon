@@ -21,6 +21,9 @@ void __evo_run_init(void);
 
 /* Draw one character without presenting. */
 void __evo_console_putc(char c);
+/* Set once a file is open for writing; exit() calls it. */
+extern void (*__evo_store_files)(void);
+
 /* End of one stdio call: present changed rows if auto-present is on. */
 void __evo_console_end(void);
 

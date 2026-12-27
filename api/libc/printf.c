@@ -118,6 +118,28 @@ int printf(const char *__restrict fmt, ...)
     return n;
 }
 
+static void file_out(int c, void *f)
+{
+    fputc(c, f);
+}
+
+int vfprintf(FILE *__restrict f, const char *__restrict fmt, va_list ap)
+{
+    if (f == stdout || f == stderr) return vprintf(fmt, ap);
+    int n = npf_vpprintf(file_out, f, fmt, ap);
+    return ferror(f) ? -1 : n;
+}
+
+int fprintf(FILE *__restrict f, const char *__restrict fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = vfprintf(f, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
 void perror(const char *s)
 {
     const char *msg = strerror(errno);

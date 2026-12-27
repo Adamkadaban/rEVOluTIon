@@ -242,6 +242,23 @@ int main(void)
     check(loader(4, (u32)"SAVE1", 0, 0) == 0 && !live("SAVE1") && (int)loader(4, (u32)"SAVE1", 0, 0) == -1, "file_delete");
     check(!collected, "no collection with free space");
 
+    /* Listing skips deleted files, other classes and names that apps cannot write. */
+    reset_archive(); add("LEVEL1", "one", 3); add("GONE", "x", 1); add("B2", "three", 5);
+    add("ODD", "x", 1); add("CLASS", "x", 1); u16 key[9];
+    token(key, "GONE"); find(key, 8)->status = 0; token(key, "CLASS"); find(key, 10)->class = 1;
+    token(key, "ODD"); find(key, 6)->name[1] = 0xE300;
+    u32 cursor = 0; char name[9];
+    data = (const char *)loader(6, (u32)&cursor, (u32)name, (u32)&size);
+    check(data && size == 3 && !strcmp(name, "LEVEL1") && !memcmp(data, "one", 3), "first file");
+    check(loader(3, (u32)"NEW9", (u32)"added", 5) == 0, "write while listing");
+    data = (const char *)loader(6, (u32)&cursor, (u32)name, 0);
+    check(data && !strcmp(name, "B2") && !memcmp(data, "three", 5), "second file");
+    check(loader(6, (u32)&cursor, (u32)name, 0) && !strcmp(name, "NEW9") &&
+          !loader(6, (u32)&cursor, (u32)name, 0) && !loader(6, (u32)&cursor, (u32)name, 0), "end of the list");
+    u32 space = loader(7, 0, 0, 0);
+    check((int)loader(3, (u32)"FULL", ARCHIVE, space + 4) == -2 && loader(3, (u32)"FULL", ARCHIVE, space) == 0 &&
+          loader(7, 0, 0, 0) == 0, "file_space is exact");
+
     /* Files that an app deleted leave the OS's list after it, and only those. */
     reset_archive(); fresh(); add("APP", copy, app_size); add("OLD1", "x", 1); add("OLD2", "x", 1); add("STAYS", "x", 1);
     list_add("OLD1", 0x11, 1); list_add("STAYS", 0x11, 1); list_add("INRAM", 0x11, 0); list_add("LIST", 1, 1);

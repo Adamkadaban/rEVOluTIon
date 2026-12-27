@@ -4,6 +4,7 @@
 #include <byteswap.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fileioc.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdbit.h>
@@ -34,6 +35,7 @@ int host_snprintf(char *buf, size_t n, const char *fmt, ...);
 
 /* Pieces of the runtime that crt0.S and runtime.c supply on the target. */
 struct evo_crt_state __evo_crt_state;
+void (*__evo_store_files)(void);
 AppAPI *evo_api(void) { return __evo_crt_state.api; }
 void abort(void) { host_abort(); for (;;) { } }
 
@@ -951,6 +953,176 @@ static void test_compression(void)
     CHECK(!memcmp(out, "hello hello hello hello", 23));
 }
 
+/* A small archive. Replaced files keep their data, as in flash. */
+static struct { char name[9]; const unsigned char *data; u32 size; } archive[12];
+static unsigned char flash[4096];
+static u32 flash_used, flash_writes, flash_limit;
+
+static int archive_index(const char *name)
+{
+    for (int i = 0; i < 12; i++) if (archive[i].data && !strcmp(archive[i].name, name)) return i;
+    return -1;
+}
+static const void *archive_find(const char *name, u32 *size)
+{
+    int i = archive_index(name);
+    *size = i < 0 ? 0 : archive[i].size;
+    return i < 0 ? NULL : archive[i].data;
+}
+static int archive_delete(const char *name)
+{
+    int i = archive_index(name);
+    if (i < 0) return -1;
+    archive[i].data = NULL;
+    return 0;
+}
+static int archive_write(const char *name, const void *data, u32 size)
+{
+    int i = 0;
+    if (!size) return -1;
+    if (size > flash_limit - flash_used) return -2;
+    archive_delete(name);
+    while (archive[i].data) i++;
+    strcpy(archive[i].name, name);
+    archive[i].data = memcpy(flash + flash_used, data, size);
+    archive[i].size = size;
+    flash_used += size;
+    flash_writes++;
+    return 0;
+}
+static const void *archive_next(u32 *cursor, char *name, u32 *size)
+{
+    while (*cursor < 12) {
+        u32 i = (*cursor)++;
+        if (!archive[i].data) continue;
+        strcpy(name, archive[i].name);
+        *size = archive[i].size;
+        return archive[i].data;
+    }
+    return NULL;
+}
+static u32 archive_space(void) { return flash_limit - flash_used; }
+
+static int stored(const char *name, const char *text)
+{
+    u32 size;
+    const void *data = archive_find(name, &size);
+    return data && size == strlen(text) && !memcmp(data, text, size);
+}
+
+static void test_files(void)
+{
+    static AppAPI api;
+    AppAPI *old_api = __evo_crt_state.api;
+    char buf[64];
+    FILE *f, *g;
+
+    api.file_find = archive_find; api.file_write = archive_write; api.file_delete = archive_delete;
+    api.file_next = archive_next; api.file_space = archive_space;
+    __evo_crt_state.api = &api;
+    flash_limit = 1000;
+
+    /* Writing is stored once, on close. */
+    CHECK(!fopen("NOTES", "r") && errno == ENOENT);
+    f = fopen("notes", "w");
+    CHECK(f && fprintf(f, "%d %s\n", 42, "apples") == 10 && fputs("second\n", f) == 0 && fputc('!', f) == '!');
+    CHECK(fgetc(f) == EOF && ferror(f) && errno == EBADF);
+    CHECK(!flash_writes && ftell(f) == 18 && fclose(f) == 0 && flash_writes == 1);
+    CHECK(stored("NOTES", "42 apples\nsecond\n!"));
+
+    f = fopen("Notes", "rb");
+    CHECK(f && fgets(buf, sizeof buf, f) && !strcmp(buf, "42 apples\n"));
+    CHECK(fgets(buf, 4, f) && !strcmp(buf, "sec") && ftell(f) == 13);
+    CHECK(ungetc('X', f) == 'X' && ftell(f) == 12 && !feof(f) && fgetc(f) == 'X' && fgetc(f) == 'o');
+    CHECK(fread(buf, 4, 3, f) == 1 && feof(f) && !ferror(f) && fgetc(f) == EOF);
+    CHECK(!fgets(buf, sizeof buf, f));
+    CHECK(fseek(f, -1, SEEK_END) == 0 && !feof(f) && fgetc(f) == '!' && !feof(f) && fgetc(f) == EOF && feof(f));
+    CHECK(fseek(f, -1, SEEK_SET) == EOF && fseek(f, 100, SEEK_SET) == 0 && fgetc(f) == EOF);
+    rewind(f);
+    CHECK(fread(buf, 5, 2, f) == 2 && !memcmp(buf, "42 apples\n", 10));
+    CHECK(fread(buf, SIZE_MAX / 2, 3, f) == 0 && feof(f));
+    CHECK(fwrite("x", 1, 1, f) == 0 && ferror(f) && fclose(f) == 0 && flash_writes == 1);
+
+    /* Update, append, and a gap that is filled with zeros. */
+    f = fopen("NOTES", "r+");
+    CHECK(f && fgetc(f) == '4' && fseek(f, 0, SEEK_CUR) == 0 && fputc('3', f) == '3' && fclose(f) == 0);
+    CHECK(stored("NOTES", "43 apples\nsecond\n!"));
+    f = fopen("NOTES", "a+");
+    CHECK(f && fgetc(f) == '4' && fputs("end", f) == 0 && ftell(f) == 21 && fclose(f) == 0);
+    CHECK(stored("NOTES", "43 apples\nsecond\n!end"));
+    f = fopen("GAP", "w+");
+    CHECK(f && fseek(f, 3, SEEK_SET) == 0 && fputc('z', f) == 'z' && fseek(f, 0, SEEK_SET) == 0);
+    CHECK(fread(buf, 1, 9, f) == 4 && !memcmp(buf, "\0\0\0z", 4) && fclose(f) == 0);
+
+    /* Unchanged files use no archive space, and empty ones are not stored. */
+    u32 writes = flash_writes;
+    f = fopen("NOTES", "r+");
+    CHECK(f && fclose(f) == 0);
+    f = fopen("GAP", "w");
+    CHECK(f && fwrite("\0\0\0z", 4, 1, f) == 1 && fclose(f) == 0 && writes == flash_writes);
+    f = fopen("GAP", "w");
+    CHECK(f && archive_index("GAP") >= 0 && fclose(f) == 0 && archive_index("GAP") < 0);
+
+    /* Names, modes and too many files. */
+    CHECK(!fopen("A.TXT", "w") && errno == EINVAL && !fopen("9LIVES", "w") && !fopen("NINECHARS", "w") && !fopen("", "w"));
+    CHECK(!fopen("NOTES", "q") && errno == EINVAL && !fopen("NOTES", "wx") && errno == EEXIST);
+    FILE *all[FOPEN_MAX];
+    for (int i = 0; i < FOPEN_MAX; i++) CHECK((all[i] = fopen("NOTES", "r")) != NULL);
+    CHECK(!fopen("NOTES", "r") && errno == EMFILE);
+    for (int i = 0; i < FOPEN_MAX; i++) CHECK(fclose(all[i]) == 0);
+
+    /* A full archive keeps the old file. The writer can try again. */
+    f = fopen("NOTES", "w");
+    for (int i = 0; i < 1000; i++) CHECK(fputc('a' + i % 26, f) != EOF);
+    CHECK(fflush(f) == EOF && errno == ENOSPC && ferror(f) && stored("NOTES", "43 apples\nsecond\n!end"));
+    flash_limit = sizeof flash;
+    CHECK(fflush(NULL) == 0 && archive_find("NOTES", &writes) && writes == 1000 && fclose(f) == 0);
+
+    CHECK(rename("NOTES", "OTHER") == 0 && archive_index("NOTES") < 0 && archive_index("OTHER") >= 0);
+    CHECK(rename("NOTES", "X") == EOF && errno == ENOENT);
+    CHECK(remove("other") == 0 && remove("OTHER") == EOF);
+
+    /* exit() stores what is still open. A reader keeps the old contents. */
+    f = fopen("LATE", "w");
+    fputs("one", f); fflush(f);
+    g = fopen("LATE", "r");
+    fputs("two", f);
+    __evo_store_files();
+    CHECK(stored("LATE", "onetwo") && fread(buf, 1, 9, g) == 3 && fclose(f) == 0 && fclose(g) == 0);
+
+    /* fileioc. */
+    uint8_t h = ti_Open("Save", "w");
+    int numbers[3] = { 1, 2, 3 }, back[3] = { 0 };
+    CHECK(h && ti_Write(numbers, sizeof *numbers, 3, h) == 3 && ti_Tell(h) == 12 && ti_GetSize(h) == 12);
+    CHECK(ti_Rewind(h) == 0 && ti_Read(back, sizeof *back, 3, h) == 3 && !memcmp(back, numbers, 12));
+    CHECK(ti_Seek(4, SEEK_SET, h) == 0 && ti_Seek(9, SEEK_CUR, h) == EOF && ti_Tell(h) == 4 && !ti_IsArchived(h));
+    CHECK(ti_SetArchiveStatus(true, h) && archive_index("SAVE") >= 0);
+    int two = 22;
+    memcpy(ti_GetDataPtr(h), &two, sizeof two);
+    CHECK(ti_Close(h) && !ti_Close(h) && !ti_Close(0) && !ti_Close(200));
+    h = ti_Open("SAVE", "r");
+    CHECK(h && ti_IsArchived(h) && ti_GetDataPtr(h) == archive_find("SAVE", &writes));
+    CHECK(ti_Seek(4, SEEK_SET, h) == 0 && ti_Read(back, 4, 1, h) == 1 && back[0] == 22 && ti_PutC('x', h) == EOF);
+    ti_GetName(buf, h);
+    CHECK(!strcmp(buf, "SAVE") && ti_Resize(4, h) == 0 && ti_Close(h));
+    h = ti_Open("SAVE", "a");
+    CHECK(h && ti_Resize(20, h) == 20 && ti_GetSize(h) == 20 && ti_Resize(4, h) == 4 && ti_PutC('k', h) == 'k' && ti_Close(h));
+    CHECK(archive_find("SAVE", &writes) && writes == 5);
+    CHECK(ti_Rename("SAVE", "late") == 1 && ti_Rename("SAVE", "PACK1") == 0 && ti_Rename("SAVE", "Z") == 2);
+    CHECK(!ti_OpenVar("PACK1", "r", 5) && ti_ArchiveHasRoom(10) && !ti_ArchiveHasRoom(sizeof flash));
+
+    void *at = NULL;
+    archive_write("PACK2", "LVLS two", 8); archive_write("PACK3", "LVL", 3); archive_write("PACK4", "LVLS", 4);
+    CHECK(!strcmp(ti_Detect(&at, "LVLS"), "PACK2") && !strcmp(ti_Detect(&at, "LVLS"), "PACK4") && !ti_Detect(&at, "LVLS"));
+    int count = 0;
+    for (at = NULL; ti_Detect(&at, NULL); count++) { }
+    CHECK(count == 5 && ti_Delete("PACK1") && !ti_Delete("PACK1"));
+    ti_Open("PACK2", "r+");
+    ti_CloseAll();
+    CHECK(!ti_Close(1));
+    __evo_crt_state.api = old_api;
+}
+
 int evo_test_main(void);
 int evo_test_main(void)
 {
@@ -965,6 +1137,7 @@ int evo_test_main(void)
     test_extended_stdlib();
     test_bit_helpers();
     test_console();
+    test_files();
     test_keys();
     test_blit8();
     test_keypadc();

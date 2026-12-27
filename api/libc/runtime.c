@@ -40,6 +40,7 @@ static struct handler_list quick_handlers = {
     quick_initial, quick_initial, 0, INITIAL_HANDLERS
 };
 static unsigned fini_done;
+void (*__evo_store_files)(void);
 
 static int add_handler(struct handler_list *list, void (*fn)(void *), void *arg)
 {
@@ -102,6 +103,7 @@ void exit(int status)
     }
     while (fini_done < fini_count)
         __fini_array_start[fini_count - ++fini_done]();
+    if (__evo_store_files) __evo_store_files();
     _Exit(status);
 }
 

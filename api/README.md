@@ -42,6 +42,9 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   - `keypadc.h`: `kb_Scan`, `kb_ScanGroup`, `kb_AnyKey`, `kb_Data`,
     `kb_IsDown`, key constants, and scanning modes backed by `api->key_down`.
     CE keypad interrupts and the ON key are not available on Evo.
+  - `fileioc.h`: `ti_Open`, `ti_Read`, `ti_Write`, `ti_GetDataPtr`, `ti_Detect` and
+    the other AppVar functions, on archive files. Other variable types are not
+    available. The differences from the CE are listed in the header.
   - `graphx.h`: RGB565 implementation of the common GraphX API using the
     AppAPI 320x240 RGB565 surface. Sprites are CE 8bpp indexed `gfx_sprite_t`
     images with 1555 palettes and transparency, conversion, sprites, scaled
@@ -72,7 +75,7 @@ SDK for building native Thumb-2 apps for EVOKER using a CE-style C runtime.
   (BSD-2-Clause; see `../THIRD_PARTY_NOTICES.md`)
 - `template/app_template.c`: starter app for the direct `app_main(AppAPI *)` API
 
-Limitations: there are still no `FILE` streams, `wchar.h`, C++ STL
+Limitations: there is no `stdin`, `scanf`, `wchar.h`, C++ STL
 containers/streams, or hardware keypad interrupts. `%e` and `%g` use `%f` formatting, and out-of-range float exponents
 print `err`.
 
@@ -136,8 +139,19 @@ for (;;) {
 
 ### Data files
 
-Levels, pictures and other data can be archive files of their own. An app reads
-them in place, without loading them into RAM:
+Levels, saved games and other data can be archive files of their own. With the C
+runtime, use `fopen()` and the rest of `stdio.h`, or the CE's `fileioc.h`:
+
+```c
+FILE *f = fopen("SCORES", "w");
+if (!f || fprintf(f, "%d\n", best) < 0 || fclose(f)) puts("Not saved.");
+```
+
+Names have 1 to 8 letters or digits, starting with a letter. A file that is open
+for writing stays in RAM and is stored when it is closed, so check the result of
+`fclose()`. A file that has not changed is not stored again.
+
+Direct `app_main` apps, and apps that want the data in place, use the AppAPI:
 
 ```c
 u32 size;
@@ -145,7 +159,8 @@ const u8 *levels = api->file_find("LEVELS", &size);   /* 0 if it is missing */
 ```
 
 `api->file_write(name, data, size)` stores a file and `api->file_delete(name)`
-deletes one. Names have 1 to 8 letters or digits. Writing never moves other
+deletes one. `api->file_next` goes through all files and `api->file_space()` is
+the size of the largest file that fits (1 MB at most). Writing never moves other
 files, because the running app is one of them, and returns -2 when the archive
 is full. Replaced files keep using space until EVOKER cleans up, which it does
 after an app exits when little space is left. For small saves, the four 256-byte

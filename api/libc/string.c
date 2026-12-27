@@ -408,10 +408,14 @@ char *strerror(int err)
     const char *s;
     switch (err) {
     case 0:      s = "No error"; break;
+    case ENOENT: s = "No such file"; break;
     case EIO:    s = "I/O error"; break;
+    case EBADF:  s = "Bad file handle"; break;
     case ENOMEM: s = "Out of memory"; break;
     case EBUSY:  s = "Busy"; break;
+    case EEXIST: s = "File exists"; break;
     case EINVAL: s = "Invalid argument"; break;
+    case EMFILE: s = "Too many open files"; break;
     case ENOSPC: s = "No space left"; break;
     case EDOM:   s = "Domain error"; break;
     case ERANGE: s = "Result out of range"; break;

@@ -16,6 +16,8 @@ standard C++ runtime; ordinary `main()` is supported, while direct
 to auto when libc sources and crt0.S exist; force 1 for main or 0 for
 app_main. Legacy here refers to the entry signature, not the package.
 
+`examples/files` saves data in the archive with `stdio.h` and `fileioc.h`.
+
 `examples/large` is a self test of the app loader. It checks code and
 constants in the archive, a 200 KB allocation and archive files.
 
