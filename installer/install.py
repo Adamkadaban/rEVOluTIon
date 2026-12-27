@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +125,11 @@ DOOM_FILES = ["doom" + c for c in "abcdefgh"]
 DOOM_SAVES = ["dooms" + c for c in "012345"]
 DOOM_DATA_MAGIC = b"EWD1"        # apps/doom/mkwad.py
 DOOM_SAVE_MAGIC = b"EVS1"        # apps/doom/src/p_saveg.c
+# The shareware game data, as packaged by Debian.
+DOOM_WAD_URL = ("https://deb.debian.org/debian/pool/non-free/d/doom-wad-shareware/"
+                "doom-wad-shareware_1.9.fixed.orig.tar.gz")
+DOOM_WAD_SHA256 = "1d7d43be501e67d927e415e0b8f3e29c3bf33075e859721816f652a526cac771"
+DOOM_WAD_LIMIT = 8 << 20
 OLD_APP_FILES = ["evp" + c for c in "abcdefghijklmnop"]     # apps up to version 1.2
 
 EVO_CHUNK_NAMES = [f"evo{chr(ord('a') + i)}" for i in range(26)]
@@ -421,8 +427,16 @@ def warning_page(os_version):
                 hint = "Press Space to accept responsibility first."
 
 
+def doom_entry(package: dict) -> list[dict]:
+    """Doom's line in the app list. It fills most of the archive, so it starts off."""
+    if "doom" not in package:
+        return []
+    return [{"id": DOOM_APP, "title": "DOOM", "default": False,
+             "desc": "Classic 1993 FPS (2.6 MB, downloads the game data)"}]
+
+
 def select_apps_tui(apps):
-    chosen = [True] * len(apps)
+    chosen = [app.get("default", True) for app in apps]
     cursor = 0
     hint = ""
     with KeyReader() as keys:
@@ -532,7 +546,7 @@ class Progress:
 
 
 def select_apps_cli(apps):
-    chosen = [True] * len(apps)
+    chosen = [app.get("default", True) for app in apps]
     print("\nChoose apps for EVOKER:")
     while True:
         for i, app in enumerate(apps):
@@ -624,12 +638,20 @@ def restart_old_evoker(ui: Progress) -> None:
 def install(package: dict, selected: list[dict], ui: Progress) -> None:
     script_name = "evosetup"
     target_os = DEVICE_OS or SUPPORTED_OS
+    chosen = {app["id"] for app in selected}
+    # Get everything that can fail out of the way before changing the calculator.
+    doom = prepare_doom(package, None, ui) if DOOM_APP in chosen else None
     try:
         _, modules, source = evopack.build_install_payload(
             JAILBREAK, package, os_version=target_os)
         module_type = evopack.profiles.module_type_for_os(target_os)
     except Exception as exc:
         raise InstallError(f"Could not prepare installer payload: {exc}") from exc
+    if doom:
+        sizes = {name: len(data) for name, data in doom.items()}
+        sizes.update({name: len(raw) for name, raw in modules})
+        sizes.update({app["id"]: app["size"] for app in package["apps"] if app["id"] in chosen})
+        check_space(sizes, _archive_files())
     try:
         restart_old_evoker(ui)
         ui.begin("Storing EVOKER in archive...")
@@ -665,12 +687,13 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
         for name in OLD_APP_FILES:
             if name in existing and _is_app_file(name):
                 delete_archive_name(_name_tokens(name))
-        chosen = {app["id"] for app in selected}
         for app in package["apps"]:
             if app["id"] in chosen:
                 install_app(str(JAILBREAK / app["file"]), None, None, None, app["id"], ui)
             elif app["id"] in existing and _is_app_file(app["id"]):
                 delete_archive_name(_name_tokens(app["id"]))
+        if doom:
+            store_doom(doom, ui)
 
         ui.ask(
             "On the calculator, open the Python App, select EVOSETUP, "
@@ -753,6 +776,20 @@ def install_app(app_file: str, title: str | None, desc: str | None,
         raise InstallError(f"USB communication failed: {_usb_reason(exc)}") from exc
 
 
+def check_space(sizes: dict[str, int], existing: dict[str, int], old: tuple = ()) -> None:
+    """Fail if the files do not fit once those they replace, and `old`, are gone."""
+    try:
+        free = int(evo_usb.get_dynamic_info()["archive"])
+    except Exception as exc:
+        raise InstallError(f"could not read free archive space: {_usb_reason(exc)}") from exc
+    free += sum(existing[name] for name in existing if name in sizes or name in old)
+    need = sum(size + FILE_OVERHEAD for size in sizes.values()) + ARCHIVE_SPARE
+    if need > free:
+        raise InstallError(
+            f"not enough archive space: {need // 1024} KB needed, {free // 1024} KB free. "
+            "Delete some files on the calculator and try again. No changes were made.")
+
+
 def store_files(files: dict[str, bytes], ui: Progress, old: tuple = ()) -> None:
     """Store raw archive files by name, replacing files of the same name.
 
@@ -766,16 +803,7 @@ def store_files(files: dict[str, bytes], ui: Progress, old: tuple = ()) -> None:
         if not data:
             raise InstallError(f"{name}: file is empty")
     existing = _archive_files()
-    try:
-        free = int(evo_usb.get_dynamic_info()["archive"])
-    except Exception as exc:
-        raise InstallError(f"could not read free archive space: {_usb_reason(exc)}") from exc
-    free += sum(existing[name] for name in existing if name in files or name in old)
-    need = sum(len(data) + FILE_OVERHEAD for data in files.values()) + ARCHIVE_SPARE
-    if need > free:
-        raise InstallError(
-            f"not enough archive space: {need // 1024} KB needed, {free // 1024} KB free. "
-            "Delete some files on the calculator and try again. No changes were made.")
+    check_space({name: len(data) for name, data in files.items()}, existing, old)
     try:
         for name in old:
             delete_archive_name(_name_tokens(name))
@@ -811,20 +839,52 @@ def _load_mkwad():
     return module
 
 
-def install_doom(wad: str, ui: Progress) -> None:
+def download_wad(ui: Progress) -> bytes:
+    """The shareware DOOM1.WAD, checked against its known hash."""
+    ui.begin("Downloading the Doom shareware data...")
+    try:
+        with urllib.request.urlopen(DOOM_WAD_URL, timeout=60) as response:
+            packed = response.read(DOOM_WAD_LIMIT)
+        with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as archive:
+            for member in archive:
+                if member.isfile() and member.size < DOOM_WAD_LIMIT:
+                    data = archive.extractfile(member).read()
+                    if hashlib.sha256(data).hexdigest() == DOOM_WAD_SHA256:
+                        ui.done(f"Downloaded DOOM1.WAD ({len(data) // 1024} KB)")
+                        return data
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as exc:
+        raise InstallError(f"could not download the Doom data: {exc}. Try again, or use "
+                           "--doom with your own DOOM1.WAD") from exc
+    raise InstallError("the downloaded Doom data is not the expected file. "
+                       "Use --doom with your own DOOM1.WAD")
+
+
+def install_doom(wad: str | None, ui: Progress) -> None:
     _need_new_evoker()
     try:
         package = evopack.load_package(JAILBREAK)
+    except Exception as exc:
+        raise InstallError(f"Installation package error: {exc}") from exc
+    store_doom(prepare_doom(package, wad, ui), ui)
+
+
+def prepare_doom(package: dict, wad: str | None, ui: Progress) -> dict[str, bytes]:
+    """Doom's archive files, from a WAD file or from the download."""
+    try:
         if "doom" not in package:
             raise ValueError("it was built without Doom")
         app = (JAILBREAK / package["doom"]["file"]).read_bytes()
         mkwad = _load_mkwad()
     except Exception as exc:
         raise InstallError(f"Installation package error: {exc}") from exc
-    try:
-        data = Path(wad).read_bytes()
-    except OSError as exc:
-        raise InstallError(f"could not read WAD file: {exc}") from exc
+    if wad:
+        try:
+            data = Path(wad).read_bytes()
+        except OSError as exc:
+            raise InstallError(f"could not read WAD file: {exc}") from exc
+    else:
+        data = download_wad(ui)
+        wad = "DOOM1.WAD"
     ui.begin("Converting the WAD file...")
     try:
         parts = mkwad.convert(data)
@@ -836,6 +896,10 @@ def install_doom(wad: str, ui: Progress) -> None:
     # The app goes last: a launcher entry means that its data is complete.
     files = dict(zip(DOOM_FILES, parts))
     files[DOOM_APP] = app
+    return files
+
+
+def store_doom(files: dict[str, bytes], ui: Progress) -> None:
     existing = _archive_files()
     old = []
     for name in [DOOM_APP, *DOOM_FILES]:
@@ -874,12 +938,12 @@ def main(argv=None) -> int:
     parser.add_argument("--name", help="app name on the calculator (default: from the file name)")
     parser.add_argument("--file", metavar="NAME=PATH", action="append", default=[],
                         help="store a data file for a large app; can be repeated")
-    parser.add_argument("--doom", metavar="WAD",
-                        help="install Doom with the game data from your copy of DOOM1.WAD")
+    parser.add_argument("--doom", metavar="WAD", nargs="?", const="", default=None,
+                        help="install only Doom; downloads the shareware DOOM1.WAD unless you give one")
     parser.add_argument("--remove-doom", action="store_true",
                         help="delete Doom, its data and its saved games")
     args = parser.parse_args(argv)
-    if sum(map(bool, (args.app or args.file, args.doom, args.remove_doom))) > 1:
+    if sum(map(bool, (args.app or args.file, args.doom is not None, args.remove_doom))) > 1:
         parser.error("--doom and --remove-doom cannot be combined with other actions")
     try:
         init_usb_client()
@@ -923,7 +987,7 @@ def main(argv=None) -> int:
     DEVICE_OS = pkg
     if not interactive:
         print(f"Detected OS {pkg}: supported.\n")
-    if args.app or args.file or args.doom or args.remove_doom:
+    if args.app or args.file or args.doom is not None or args.remove_doom:
         if interactive:
             hide_cursor()
             clear_screen()
@@ -937,7 +1001,7 @@ def main(argv=None) -> int:
         try:
             if args.remove_doom:
                 remove_doom(ui)
-            elif args.doom:
+            elif args.doom is not None:
                 install_doom(args.doom, ui)
             if args.file:
                 install_data_files(args.file, ui)
@@ -981,7 +1045,7 @@ def main(argv=None) -> int:
                 show_cursor()
                 draw(page_header() + ["  Cancelled. No changes were made."])
                 return 0
-            selected = select_apps_tui(package["apps"])
+            selected = select_apps_tui(package["apps"] + doom_entry(package))
             if selected is None:
                 show_cursor()
                 draw(page_header() + ["  Cancelled. No changes were made."])
@@ -1030,7 +1094,7 @@ def main(argv=None) -> int:
     if accept != "i agree":
         print("Cancelled. No changes were made.")
         return 0
-    selected = select_apps_cli(package["apps"])
+    selected = select_apps_cli(package["apps"] + doom_entry(package))
     titles = ", ".join(a["title"] for a in selected)
     confirm = input(f"\nInstall EVOKER with {len(selected)} app(s): {titles}? [Y/n]: ").strip().lower()
     if confirm not in ("", "y", "yes"):

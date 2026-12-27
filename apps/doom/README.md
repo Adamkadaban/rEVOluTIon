@@ -4,18 +4,23 @@ The original Doom engine as an EVOKER app. It plays the nine levels of the
 shareware episode at 320x200, with demos, automap and saved games. There is no
 sound, because the calculator has no speaker.
 
-No game data is included. You need your own copy of the shareware `DOOM1.WAD`
-(version 1.9). The registered game and Doom II do not fit in the archive.
+No game data is included. The installer downloads the shareware `DOOM1.WAD`
+(version 1.9) from Debian and checks it. The registered game and Doom II do not fit
+in the archive.
 
 ## Install
 
-EVOKER and Doom have to come from the same version of this repository, so install
-EVOKER first:
+Select DOOM in the installer's app list. To add it to an EVOKER that is already
+installed, from the same version of this repository:
 
-    python3 installer/install.py
+    python3 installer/install.py --doom
+
+To use your own copy of the WAD file:
+
     python3 installer/install.py --doom path/to/DOOM1.WAD
 
-The installer converts the WAD file and stores about 2.6 MB in the archive.
+The installer converts the WAD file and stores about 2.6 MB in the archive. On an
+empty calculator with all the other apps, that leaves about 200 KB.
 Installing again keeps your saved games. To delete Doom, its data and its saved
 games:
 

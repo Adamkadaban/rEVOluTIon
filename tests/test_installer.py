@@ -1,6 +1,9 @@
+import hashlib
+import io
 import pathlib
 import struct
 import sys
+import tarfile
 import tempfile
 import types
 import unittest
@@ -118,6 +121,46 @@ class InstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(install.InstallError, "not installed"):
                     self.doom(calculator, install.remove_doom)
                 self.assertEqual(calculator.log, [])
+
+    def test_doom_download_is_checked(self):
+        def packed(data):
+            out = io.BytesIO()
+            with tarfile.open(fileobj=out, mode="w:gz") as archive:
+                info = tarfile.TarInfo("doom/doom1.wad")
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            return out.getvalue()
+
+        wad = make_wad()
+        good = packed(wad)
+        with mock.patch.object(install, "DOOM_WAD_SHA256", hashlib.sha256(wad).hexdigest()), \
+                mock.patch("builtins.print"):
+            for body, error in ((good, None), (packed(wad + b"x"), "not the expected file"),
+                                (good[:len(good) // 2], "could not download"), (b"<html>", "could not download")):
+                with self.subTest(error=error), \
+                        mock.patch.object(install.urllib.request, "urlopen", return_value=io.BytesIO(body)):
+                    if error:
+                        with self.assertRaisesRegex(install.InstallError, error):
+                            install.download_wad(install.Progress(False))
+                    else:
+                        self.assertEqual(install.download_wad(install.Progress(False)), wad)
+
+    def test_failed_doom_download_changes_nothing(self):
+        package = evopack.load_package(REPO / "jailbreak")
+        calculator = FakeCalculator({"doom": b"EVAP old"})
+        with mock.patch.object(install.urllib.request, "urlopen", side_effect=OSError("offline")), \
+                self.assertRaisesRegex(install.InstallError, "offline"):
+            self.run_with(calculator, install.install, package, install.doom_entry(package))
+        self.assertEqual(calculator.log, [])
+
+    def test_doom_is_off_unless_selected(self):
+        package = evopack.load_package(REPO / "jailbreak")
+        apps = package["apps"] + install.doom_entry(package)
+        for answers, doom in ((["", ], False), ([str(len(apps)), ""], True)):
+            with mock.patch("builtins.input", side_effect=answers), mock.patch("builtins.print"):
+                chosen = [app["id"] for app in install.select_apps_cli(apps)]
+            self.assertEqual("doom" in chosen, doom)
+            self.assertEqual(len(chosen), len(apps) - 1 + doom)
 
     def test_old_evoker_is_detected(self):
         old = FakeCalculator({"evosetup": b"# evosetup - old", "dooma": b"EWD1"})

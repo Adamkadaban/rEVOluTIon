@@ -712,7 +712,8 @@ void M_NewGame(int choice)
 	
     // Chex Quest disabled the episode select screen, as did Doom II.
 
-    if (gamemode == commercial || gameversion == exe_chex)
+    // The shareware game has one episode, and the calculator has no room for more.
+    if (gamemode == commercial || gamemode == shareware || gameversion == exe_chex)
 	M_SetupNextMenu(&NewDef);
     else
 	M_SetupNextMenu(&EpiDef);
@@ -1690,8 +1691,8 @@ void M_Init (void)
 	NewDef.prevMenu = &MainDef;
 	break;
       case shareware:
-	// Episode 2 and 3 are handled,
-	//  branching to an ad screen.
+	NewDef.prevMenu = &MainDef;
+	break;
       case registered:
 	break;
       case retail:
