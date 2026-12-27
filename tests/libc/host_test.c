@@ -603,6 +603,12 @@ static u16 fake_poll_key(void)
 static u32 fake_time;
 static u32 keys_ticks(void) { return fake_time; }
 static u16 fake_power_off(void) { return K_CLEAR; }
+static u16 late_key;
+static void fake_delay_ms(u32 ms)       /* the OS queues the press, then the key goes up */
+{
+    fake_time += ms;
+    if (late_key) { held_raw[late_key] = 0; queued[0] = late_key; queued_count = 1; late_key = 0; }
+}
 
 static void test_keys(void)
 {
@@ -645,7 +651,23 @@ static void test_keys(void)
     queued[0] = K_CLEAR; queued_count = 1;
     evo_keys_scan(&api, &k);
     CHECK(evo_key_pressed(&k, K_CLEAR) && !k.quit);
+
+    /* A press the scan saw first does not reach the menu that it opens. */
+    api.delay_ms = fake_delay_ms;
+    fake_time += 500;
+    held_raw[K_ENTER] = 1;
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_pressed(&k, K_ENTER));
+    late_key = K_ENTER;
+    evo_keys_settle(&api, &k);
+    CHECK(!held_raw[K_ENTER] && !queued_count);
+    held_raw[K_ENTER] = 1;              /* this one closed the menu */
+    evo_keys_scan(&api, &k);
+    CHECK(evo_key_held(&k, K_ENTER) && !evo_key_pressed(&k, K_ENTER));
+    held_raw[K_ENTER] = 0;
+
     api.poll_key = fake_power_off;
+    evo_keys_settle(&api, &k);          /* does not wait forever */
     evo_keys_scan(&api, &k);
     CHECK(k.quit);
 }

@@ -7,7 +7,7 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "d005d7f19112cbfbc0edfb14d0a92db124d16ed7f01e2fd824e78b298156a32e",
+    "sha256": "d0bd8ba5cc556d288633a48fd2288b4263f1c3fa0f0e5d0a14ee19055d894b74",
     "size": 32256
   },
   "alloc": {
@@ -35,16 +35,16 @@
       "title": "2048",
       "desc": "Slide and merge",
       "file": "apps/game2048.evapp",
-      "sha256": "15e01f357d42401e7f435f47855078697e8c0c7049cffccccf06e840f8db663c",
-      "size": 1924
+      "sha256": "6f4516004e71809434b0cd2957824cb340b0af83f031253b4f29140090aa0a1e",
+      "size": 2104
     },
     {
       "id": "blocks",
       "title": "BLOCKS",
       "desc": "Falling blocks",
       "file": "apps/blocks.evapp",
-      "sha256": "fb1b6993ec6107c0070378a2221fb6af8af59c04ce163db497fc64690071497c",
-      "size": 4676
+      "sha256": "e9821d2da3bf7400625835ffd823661c67ab6b6dc39ea36a4ac27d3f15245415",
+      "size": 5228
     },
     {
       "id": "chess",
@@ -73,9 +73,9 @@
     {
       "id": "life",
       "title": "LIFE",
-      "desc": "Conway's Game of Life",
+      "desc": "Conway's Life",
       "file": "apps/life.evapp",
-      "sha256": "0665952200f271dd9f317a5b4fa49d69b17ac433989f234cd39b44db1367d003",
+      "sha256": "5175b6123e1fc24f9ccaf1a3720c3684063d05d6afb0a8317df652d15741ae1c",
       "size": 1836
     },
     {
@@ -91,16 +91,16 @@
       "title": "PONG",
       "desc": "Paddle duel vs CPU",
       "file": "apps/pong.evapp",
-      "sha256": "86bf4cded3b5ec28412b671985cbf37b05d32ce777c76679f9acf5e4d379cd7c",
-      "size": 2344
+      "sha256": "49773d1f8c6f56e90d01f8836c6753f6223a5c8ba5c23111d1de1fe0f507c5ce",
+      "size": 2668
     },
     {
       "id": "snake",
       "title": "SNAKE",
       "desc": "Arcade classic",
       "file": "apps/snake.evapp",
-      "sha256": "fa1db76040bfc92c0701e56023736259944e6f595b473b251f097a59531b3132",
-      "size": 5236
+      "sha256": "dcb88db5eed1f4d81242c7a27a5a5f3ef3b1b33a93a550d201e3a4e19c404571",
+      "size": 5780
     }
   ],
   "doom": {

@@ -15,7 +15,9 @@
  * empties the OS key queue. That has the presses that were over before this
  * frame and keys sent from a computer, which count as held for one scan.
  *
- * Do not mix it with api->poll_key() or api->wait_key() in the same loop.
+ * Do not mix it with api->poll_key() or api->wait_key() in the same loop. To go
+ * from a scan loop to a menu that uses api->wait_key(), call evo_keys_settle()
+ * first. The loop can go on scanning afterwards.
  */
 #include "evo_api.h"
 
@@ -86,6 +88,24 @@ static inline void evo_keys_scan(AppAPI *api, EvoKeys *k)
             k->now[(key - 1) >> 5] |= 1u << ((key - 1) & 31);
             if (key != K_CLEAR) break;  /* one tap for each scan, in order */
         }
+    }
+}
+
+/* Wait until all keys are up and empty the OS key queue. A scan can see a press
+ * before the OS queues it, and api->wait_key() would then return it again. The
+ * next scan is like the first: keys that are already down are not presses. */
+static inline void evo_keys_settle(AppAPI *api, EvoKeys *k)
+{
+    unsigned quiet = 0, tries, key, i;
+    k->started = k->clears = 0;
+    for (tries = 0; quiet < 3 && tries < 200; tries++) {
+        quiet++;
+        for (key = 1; key < EVO_KEY_COUNT; key++) {
+            if (api->key_down((u16)key)) quiet = 0;
+            k->seen[key] = 0;
+        }
+        for (i = 0; i < 16 && api->poll_key(); i++) { }
+        api->delay_ms(10);
     }
 }
 

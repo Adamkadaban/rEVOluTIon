@@ -143,6 +143,8 @@ for (;;) {
 ```
 
 `keys.quit` is set when the user presses 2nd and ON to turn the calculator off.
+Call `evo_keys_settle(api, &keys)` before a menu that uses `api->wait_key()`, or the
+menu can get the key press that opened it.
 
 ### Port a CE program
 

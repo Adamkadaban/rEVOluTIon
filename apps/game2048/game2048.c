@@ -9,8 +9,28 @@
 
 /* Two 32768 tiles can merge on a 4x4 board. Do not truncate to u16. */
 static int tiles[16];
-static int score, best, game_over;
+static int score, game_over;
 static u32 rng_state;
+
+#define SAVE_SLOT 2
+#define SAVE_TAG 0x38343032u
+typedef struct { u32 tag; int best; } Save;
+static Save saved, stored;
+
+static void load_best(AppAPI *api) {
+    Save loaded;
+    if (api->save_size(SAVE_SLOT) == sizeof loaded &&
+        api->save_read(SAVE_SLOT, &loaded, sizeof loaded) == sizeof loaded &&
+        loaded.tag == SAVE_TAG)
+        saved = stored = loaded;
+}
+
+/* Called when a game ends or is left, not after every move. */
+static void store_best(AppAPI *api) {
+    if (saved.best <= stored.best) return;
+    saved.tag = SAVE_TAG;
+    if (api->save_write(SAVE_SLOT, &saved, sizeof saved) == 0) stored = saved;
+}
 
 static const u16 tile_bg[13] = {
     0xC618,0xE71C,0xF7BE,0xFD20,0xFB60,0xF980,0xF900,0xF8C0,
@@ -40,9 +60,9 @@ static void spawn_tile(void) {
     tiles[idx] = (rng_next() % 10 == 0) ? 4 : 2;
 }
 
-static void reset_game(void) {
+static void reset_game(AppAPI *api) {
     for (int i = 0; i < 16; i++) tiles[i] = 0;
-    score = 0; game_over = 0; rng_state = 0x5A17u;
+    score = 0; game_over = 0; rng_state ^= api->ticks() * 2654435761u;
     spawn_tile(); spawn_tile();
 }
 
@@ -96,7 +116,7 @@ static void do_move(int dir) {
     }
     if (changed) {
         score += gain;
-        if (score > best) best = score;
+        if (score > saved.best) saved.best = score;
         spawn_tile();
         if (!can_move()) game_over = 1;
     }
@@ -118,7 +138,7 @@ static void draw_all(AppAPI *api) {
     api->draw_text(168, 3, "SCORE", C_ICE, 1);
     draw_int(api, 236, 3, score, C_YELLOW, 1);
     api->draw_text(168, 12, "BEST", C_ICE, 1);
-    draw_int(api, 236, 12, best, C_YELLOW, 1);
+    draw_int(api, 236, 12, saved.best, C_YELLOW, 1);
 
     api->fill_round(BX - 5, BY - 5, 4*CELL + 3*GAP + 10, 4*CELL + 3*GAP + 10, C_DARK);
     for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++)
@@ -135,17 +155,21 @@ static void draw_all(AppAPI *api) {
 }
 
 EVO_ENTRY {
-    reset_game();
+    load_best(api);
+    reset_game(api);
     for (;;) {
         draw_all(api);
-        u16 k = (api->present(), api->wait_key());
+        api->present();
+        if (game_over) store_best(api);
+        u16 k = api->wait_key();
         if (k == K_CLEAR) break;
-        if (k == K_F2 || k == K_ENTER) { reset_game(); continue; }
+        if (k == K_F2 || k == K_ENTER) { store_best(api); reset_game(api); continue; }
         if (game_over) continue;
         if (k == K_LEFT) do_move(0);
         else if (k == K_RIGHT) do_move(1);
         else if (k == K_UP) do_move(2);
         else if (k == K_DOWN) do_move(3);
     }
+    store_best(api);
     return 0;
 }

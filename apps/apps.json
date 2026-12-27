@@ -4,7 +4,7 @@
   {"name": "chess", "title": "CHESS", "desc": "Chess vs CPU", "icon": "aa55aa55aa55aa55"},
   {"name": "connect4", "title": "CONNECT 4", "desc": "Four in a row", "icon": "18ff81a5a5bdff42"},
   {"name": "fractals", "title": "FRACTALS", "desc": "Mandelbrot explorer", "icon": "3c7ee7c3c3e77e3c"},
-  {"name": "life", "title": "LIFE", "desc": "Conway's Game of Life", "icon": "00181806067e7e00"},
+  {"name": "life", "title": "LIFE", "desc": "Conway's Life", "icon": "00181806067e7e00"},
   {"name": "mines", "title": "MINES", "desc": "Minesweeper", "icon": "185a3cffff3c5a18"},
   {"name": "pong", "title": "PONG", "desc": "Paddle duel vs CPU", "icon": "0002024280808000"},
   {"name": "snake", "title": "SNAKE", "desc": "Arcade classic", "icon": "0078487e427e0000"}

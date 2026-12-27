@@ -668,6 +668,10 @@ rk_toggle_2nd:
     ldr     r2, [r1]
     eor     r2, r2, #1
     str     r2, [r1]
+    @ Only ON after 2nd turns the calculator off. The latch still has an ON
+    @ press from before, because the OS does not handle it while an app runs.
+    bl      fw_board_onclear
+    movs    r0, #54
 rk_done:
     pop     {r4, pc}
 
