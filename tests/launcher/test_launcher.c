@@ -123,7 +123,7 @@ static int run_app(int index)
     return 0;
 }
 
-static void uninstall(void) { uninstalled = 1; }
+static void remove_all(void) { uninstalled = 1; }
 
 static void fill_rect(int x, int y, int w, int h, u16 color) { fb_fill(api, x, y, w, h, color); }
 
@@ -291,7 +291,7 @@ int main(int argc, char **argv)
     api->draw_text_center = draw_text_center; api->text_width = text_width; api->draw_sprite = draw_sprite;
     api->present = present; api->ticks = ticks; api->delay_ms = delay_ms; api->get_time = get_time; api->set_time = set_time;
     api->poll_key = poll_key; api->wait_key = wait_key; api->key_down = key_down; api->run_app = run_app;
-    api->uninstall = uninstall; api->file_next = file_next; api->file_find = file_find;
+    api->uninstall = remove_all; api->file_next = file_next; api->file_find = file_find;
     api->file_delete = file_delete; api->file_write = file_write;
     if (argc > 1) {
         screenshots(argc, argv);
@@ -322,7 +322,7 @@ int main(int argc, char **argv)
     CHECK(!entry("A2") && !entry("ONE1") && !entry("ONESAVE") && cleaned == 1);
     CHECK(entry("NOTES") && entry("A3") && entry("EVOSETUP") && api->app_count == 3 && SEES("OTHER"));
     PRESS(K_DEL, K_ENTER); PRESS(K_DEL, K_ENTER); PRESS(K_DEL, K_ENTER);
-    CHECK(!api->app_count && entry("NOTES") && SEES("NO APPS YET"));
+    CHECK(!api->app_count && entry("NOTES") && SEES("NO APPS"));
     PRESS(K_DEL, K_ENTER, K_ENTER, K_RIGHT, K_DOWN, 36); CHECK(cleaned == 4 && launched == -1);
 
     /* Other files: sorted, without EVOKER's own. */
@@ -384,6 +384,12 @@ int main(int argc, char **argv)
     PRESS(K_F3, K_UP, K_RIGHT, K_CLEAR); CHECK(entry("EVOKERCF")->data[0] == 'x');
     PRESS(K_F3, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_ENTER, K_ENTER, K_CLEAR); CHECK(!uninstalled);
     CHECK(PRESS(K_F3, K_ENTER, K_DEL, K_DOWN, K_CLEAR) == 1 && uninstalled);
+    fresh();
+    add_app("A1", "ONE", "ONE"); add_app("A2", "TWO", "TWO"); add("ONE1", 0, 50); add("TWOSAVE", 0, 50);
+    add("NOTES", 0, 50); scan();
+    selected[SETUP] = UNINSTALL;
+    PRESS(K_F3, K_ENTER, K_DEL, K_CLEAR);
+    CHECK(uninstalled && !entry("ONE1") && !entry("TWOSAVE") && entry("NOTES") && entry("EVOSETUP"));
 
     printf("launcher: %d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -29,6 +29,7 @@ class FakeCalculator:
             cbor_text=lambda s: s.encode(), cbor_uint=lambda n: bytes([n & 255]),
             cbor_bytes=lambda data: b"<DATA>" + data, evo_checksum=lambda body: 0,
             url_encode_name_bytes=lambda tokens: tokens.hex(),
+            build_appvar=lambda name, source: b"\x13\x01" + name.encode() + source.encode(),
             is_raw_transfer_error=lambda text, codes: any(f": {c} (" in text for c in codes),
             get_dynamic_info=lambda: {"archive": self.free},
             list_files=lambda: [{"name": n.upper(), "type": 15, "size": len(d)}
@@ -44,8 +45,10 @@ class FakeCalculator:
     def put(self, url, payload, timeout=0):
         name = self.name(url)
         if "/del/" in url:
+            if name not in self.files:
+                raise RuntimeError("calculator error on packet Z seq 4: ER (no such file)")
             self.log.append("-" + name)
-            self.files.pop(name, None)
+            del self.files[name]
             return
         if name == self.reject:
             raise RuntimeError("calculator error on packet D seq 5: PM (rejected)")
@@ -54,12 +57,16 @@ class FakeCalculator:
             self.log.append(error)
             raise RuntimeError(f"calculator error on packet D seq 5: {error} (unknown calculator error)")
         self.log.append("+" + name)
-        self.files[name] = payload.rsplit(b"<DATA>", 1)[1][:-3]
+        # Files over 64 KB have a longer header, without the mark.
+        mark = b"data\x5a" + bytes(1) if b"data\x5a\0" in payload else b"data<DATA>"
+        contents = payload.split(mark, 1)[-1][:-3]
+        self.files[name] = contents[3:] if mark != b"data<DATA>" else contents
 
 
 class InstallerTests(unittest.TestCase):
     def run_with(self, calculator, function, *args):
         with mock.patch.object(install, "evo_usb", calculator.client()), \
+                mock.patch.object(install, "_send", calculator.put), \
                 mock.patch.object(install.time, "sleep"), mock.patch("builtins.print"):
             return function(*args, install.Progress(False))
 
@@ -162,17 +169,125 @@ class InstallerTests(unittest.TestCase):
         calculator = FakeCalculator({"doom": b"EVAP old"})
         with mock.patch.object(install.urllib.request, "urlopen", side_effect=OSError("offline")), \
                 self.assertRaisesRegex(install.InstallError, "offline"):
-            self.run_with(calculator, install.install, package, install.doom_entry(package))
+            self.run_with(calculator, install.install, package, install.app_choices(package)[-1:])
         self.assertEqual(calculator.log, [])
 
     def test_doom_is_off_unless_selected(self):
         package = evopack.load_package(REPO / "jailbreak")
-        apps = package["apps"] + install.doom_entry(package)
+        apps = install.app_choices(package)
         for answers, doom in ((["", ], False), ([str(len(apps)), ""], True)):
             with mock.patch("builtins.input", side_effect=answers), mock.patch("builtins.print"):
                 chosen = [app["id"] for app in install.select_apps_cli(apps)]
             self.assertEqual("doom" in chosen, doom)
             self.assertEqual(len(chosen), len(apps) - 1 + doom)
+
+    def install(self, calculator, chosen=None):
+        package = evopack.load_package(REPO / "jailbreak")
+        choices = install.app_choices(package, {n: len(d) for n, d in calculator.files.items()})
+        selected = [a for a in choices if (a["id"] in chosen if chosen else a["default"])]
+        calculator.log.clear()
+        with mock.patch.object(install, "download_wad", return_value=make_wad()), \
+                mock.patch.object(install, "LARGEST_SCRIPT", 100), mock.patch("builtins.input"):
+            self.run_with(calculator, install.install, package, selected)
+        return selected
+
+    def test_order_and_update(self):
+        calculator = FakeCalculator({"notes": b"mine"})
+        self.install(calculator, ["snake", "doom", "pong"])
+        self.assertEqual(calculator.log, ["+dooma", "+doom", "+pong", "+snake", "+evoa", "+evob", "+evoc",
+                                          "+evosetup", "+py2ram"])
+        # Installing again changes only what EVOSETUP needs. It proposes the same apps.
+        selected = self.install(calculator)
+        self.assertEqual({a["id"] for a in selected}, {"snake", "doom", "pong"})
+        setup = ["-evoa", "-evob", "-evoc", "-evosetup", "-py2ram"]
+        self.assertEqual(calculator.log[:5], setup)
+        self.assertEqual(calculator.log[5:], ["+evoa", "+evob", "+evoc", "+evosetup", "+py2ram"])
+        # An update replaces changed apps, removes deselected ones and keeps Doom's data.
+        calculator.files["snake"] = b"EVAP older version"
+        calculator.files["doom"] = b"EVAP" + bytes(500)
+        with mock.patch.object(install, "download_wad", side_effect=AssertionError):
+            self.install(calculator, ["snake", "doom"])
+        self.assertEqual(calculator.log[:3], ["-doom", "-snake", "-pong"])
+        self.assertEqual(calculator.log[8:10], ["+doom", "+snake"])
+        self.assertEqual(calculator.files["notes"], b"mine")
+        # Deselecting Doom removes it, without its saved games.
+        calculator.files["dooms1"] = b"EVS1 save"
+        self.install(calculator, ["snake"])
+        self.assertEqual(calculator.log[:2], ["-doom", "-dooma"])
+        self.assertTrue({"dooms1", "snake"} < set(calculator.files))
+
+    def test_first_choices(self):
+        package = evopack.load_package(REPO / "jailbreak")
+        for setup, expected in ((None, 9), (b"version 1.2", 9), (evopack.SETUP_MARK.encode(), 1)):
+            files = {"evosetup": setup, "evoa": b"", "snake": b"EVAP"} if setup else {}
+            with self.subTest(setup=setup), \
+                    mock.patch.object(install, "evo_usb", FakeCalculator(files).client()):
+                chosen = [a["id"] for a in install.app_choices(package, install._installed()) if a["default"]]
+                self.assertEqual(len(chosen), expected)
+                self.assertNotIn("doom", chosen)
+
+    def test_waits_while_the_port_is_gone(self):
+        calculator = FakeCalculator({"evosetup": b"version 1.2"})
+        client = calculator.client()
+        client.reboot = mock.Mock()
+        client.get_device_info = mock.Mock(side_effect=[SystemExit("no port"), {}])
+        client.get_dynamic_info = mock.Mock(side_effect=[SystemExit("no port"), {}])
+        with mock.patch.object(install, "evo_usb", client), mock.patch.object(install.time, "sleep"), \
+                mock.patch("builtins.input"), mock.patch("builtins.print"):
+            install.restart_old_evoker(install.Progress(False))
+            install._wait_for_defrag()
+        self.assertEqual((client.get_device_info.call_count, client.get_dynamic_info.call_count), (2, 2))
+
+    def test_failed_checks_change_nothing(self):
+        for files, free, error in (({"snake": b"import turtle"}, 3_000_000, "Python file named SNAKE"),
+                                   ({}, 0x10000, "not enough archive space")):
+            calculator = FakeCalculator(files, free=free)
+            with self.subTest(error=error), self.assertRaisesRegex(install.InstallError, error):
+                self.install(calculator, ["snake"])
+            self.assertEqual(calculator.log, [])
+
+    def test_two_packets_on_the_way(self):
+        class Link:
+            def __init__(self, answers):
+                self.answers, self.waiting, self.most, self.got = answers, [], 0, []
+
+            def write(self, data, timeout=None):
+                self.waiting.append(data)
+                self.most = max(self.most, len(self.waiting))
+
+            def read(self, timeout=None):
+                number, kind, data = self.waiting.pop(0)
+                self.got.append((kind, data))
+                return (number % 64, *self.answers.get(number, ("Y", b"")))
+
+        def send(answers):
+            link = Link(answers)
+            client = types.SimpleNamespace(
+                connect=lambda: link, release=lambda _: None, S_INIT=b"init", encode=lambda data: data,
+                _split_element_aligned=lambda data, size: [data[i:i + size] for i in range(0, len(data), size)],
+                file_attr=lambda *a: b"", make_packet=lambda number, kind, data=b"": (number, kind, data),
+                parse_packet=lambda raw: raw, transfer_error_text=lambda data: data.decode(),
+                _put_request=mock.Mock())
+            with mock.patch.object(install, "evo_usb", client), mock.patch.object(install, "bytes", lambda x: x, create=True), \
+                    mock.patch.object(install.time, "sleep"):
+                try:
+                    install._send("url", b"x" * 150_001, 1000)
+                except RuntimeError as exc:
+                    return link, client, str(exc)
+            return link, client, None
+
+        link, client, error = send({})
+        self.assertEqual((link.most, error), (2, None))
+        self.assertEqual([kind for kind, _ in link.got], ["S", "F", "A"] + ["D"] * 76 + ["Z", "B"])
+        self.assertEqual(sum(len(data) for kind, data in link.got if kind == "D"), 150_001)
+        client._put_request.assert_not_called()
+        self.assertIn("packet D seq 5: DR", send({5: ("E", b"DR")})[2])
+        client = send({7: ("N", b"")})[1]
+        client._put_request.assert_called_once()
+
+    def test_sizes(self):
+        self.assertEqual([install.size_text(n) for n in (999, 6292, 236024, 2_400_000)],
+                         ["999 bytes", "6.1 KB", "230 KB", "2.3 MB"])
 
     def test_old_evoker_is_detected(self):
         old = FakeCalculator({"evosetup": b"# evosetup - old", "dooma": b"EWD1"})

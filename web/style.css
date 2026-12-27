@@ -20,29 +20,29 @@ body {
     }
 }
 
-@keyframes fadeCalcs {
-    0% { opacity:0; }
-    100% { opacity:1; }
+#demoCalcs {
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto;
 }
-#fadeCalcs img {
-    -webkit-transition: opacity .5s ease-in-out;
-    -moz-transition: opacity .5s ease-in-out;
-    -o-transition: opacity .5s ease-in-out;
-    transition: opacity .5s ease-in-out;
-    max-width: min(340px, 100%) !important;
+#demoCalcs .device-mockup {
+    display: block;
+    width: 100%;
+    max-width: none;
 }
-#fadeCalcs img.top {
+/* Where the front screen is in evo-calcs.webp (486x648), with a bit of overlap */
+#demoCalcs .demo-front {
     position: absolute;
-    top: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    animation-name: fadeCalcs;
-    animation-timing-function: cubic-bezier(0.8, 0, 0.2, 1);
-    animation-iteration-count: infinite;
-    animation-duration: 4s;
-    animation-direction: alternate;
-    animation-delay: 2s;
-    animation-fill-mode: backwards;
+    left: 32.3%;
+    top: 32.1%;
+    width: 54.1%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+}
+
+a.plain-link, a.plain-link:hover, a.plain-link:active {
+    color: inherit;
+    text-decoration: underline;
 }
 
 #intro {

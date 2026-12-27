@@ -109,7 +109,13 @@
       })
       self.bubblesList = []
       self.generateBubbles()
-      self.animate()
+      // Only draw while it is on screen
+      self.frame = 0
+      new IntersectionObserver(function (entries) {
+        cancelAnimationFrame(self.frame)
+        self.frame = 0
+        if (entries[entries.length - 1].isIntersecting) self.animate()
+      }).observe(self.canvas)
     }
 
     Background.prototype.canvasSize = function () {
@@ -160,7 +166,7 @@
         self.ctx.setTransform(self.dpr, 0, 0, self.dpr, 0, 0)
       })
       /* global requestAnimationFrame */
-      requestAnimationFrame(this.animate.bind(this))
+      self.frame = requestAnimationFrame(this.animate.bind(this))
     }
 
     Background.prototype.addBubble = function (bubble) {

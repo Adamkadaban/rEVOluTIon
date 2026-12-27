@@ -499,20 +499,22 @@ static void draw_setting(int row)
         char clock[12];
         put_time(clock);
         api->draw_text(PANE_X, BAR_H + 12, clock, ui->text, 1);
-        paragraph(BAR_H + 32, "Set it again after a restart: the calculator does not keep it.", ui->muted);
+        paragraph(BAR_H + 32, "Resets to 12:00 AM on reboot.", ui->muted);
         draw_arrows(194, "Hour");
         draw_key(208, "- +", "Minute");
     } else if (row == ABOUT) {
         api->draw_text(PANE_X, BAR_H + 10, "EVOKER", ui->key, 2);
-        int y = paragraph(BAR_H + 34, "Adam Hassan\n@adamkadaban", ui->text);
-        paragraph(y + 8, "In a list, left and right turn pages, and letter keys jump to a name.\n\n"
-                  "Make your own apps with the EVO SDK.", ui->muted);
+        api->draw_text(PANE_X, BAR_H + 34, "BY", ui->muted, 1);
+        int y = paragraph(BAR_H + 46, "Adam Hassan\n@adamkadaban", ui->text);
+        draw_arrows(y + 10, "Page");
+        draw_key(y + 24, "A-Z", "Jump");
+        paragraph(y + 46, "Build apps with the EVO SDK.", ui->muted);
     } else if (asking) {
-        draw_question("UNINSTALL?", "EVOKER, its apps and your scores will be deleted. Other files stay.\n\n"
-                      "This cannot be undone.", "DEL", "Remove");
+        draw_question("UNINSTALL?", "Deletes EVOKER, its apps, and app data. Other files stay.\n\n"
+                      "This cannot be undone.", "DEL", "Delete");
     } else {
-        paragraph(BAR_H + 12, "Remove EVOKER, its apps and your scores. Python programs and other files stay.\n\n"
-                  "Restart afterwards to get the original home screen back.", ui->text);
+        paragraph(BAR_H + 12, "Deletes EVOKER, its apps, and app data. Python programs and other files stay.\n\n"
+                  "Reboot afterwards to restore the stock home screen.", ui->text);
         draw_key(208, "ENTER", "Next");
     }
 }
@@ -530,9 +532,9 @@ static void draw(void)
     draw_rows();
     fill(LIST_W, BAR_H, 320 - LIST_W, TABS_Y - BAR_H, count ? ui->pane : ui->page);
     if (!count) {
-        api->draw_text(12, BAR_H + 12, tab == APPS ? "NO APPS YET" : "NO FILES", ui->text, 2);
-        api->draw_text(12, BAR_H + 36, tab == APPS ? "Add some with the installer on your computer."
-                       : "Data files and Python programs show up here.", ui->muted, 1);
+        api->draw_text(12, BAR_H + 12, tab == APPS ? "NO APPS" : "NO FILES", ui->text, 2);
+        api->draw_text(12, BAR_H + 36, tab == APPS ? "Install apps from your computer."
+                       : "App data and Python files appear here.", ui->muted, 1);
     } else if (tab == SETUP) draw_setting(*current);
     else if (tab == APPS) draw_app(app(*current));
     else draw_file(&files[*current]);
@@ -543,9 +545,9 @@ static void draw(void)
 static void draw_uninstalled(void)
 {
     api->clear(ui->page);
-    api->draw_text_center(160, 84, "EVOKER IS GONE", ui->text, 2);
-    api->draw_text_center(160, 116, "Restart the calculator to get", ui->muted, 1);
-    api->draw_text_center(160, 128, "the original home screen back.", ui->muted, 1);
+    api->draw_text_center(160, 84, "EVOKER REMOVED", ui->text, 2);
+    api->draw_text_center(160, 116, "Reboot the calculator to", ui->muted, 1);
+    api->draw_text_center(160, 128, "restore the home screen.", ui->muted, 1);
     api->draw_text_center(160, 156, "CLEAR  Exit", ui->accent, 1);
     api->present();
 }
@@ -623,6 +625,16 @@ static void delete_selected(void)
     clean_up();
 }
 
+/* The loader deletes apps and its own files. Data files are listed here. */
+static void uninstall(void)
+{
+    u32 size;
+    int count;
+    for (int i = 0; i < count_of(APPS); i++) app_files(app(i), &size, &count, 1);
+    clean_up();
+    api->uninstall();
+}
+
 static void open_tab(int which)
 {
     if (tab == SETUP) save_options();
@@ -648,7 +660,7 @@ __attribute__((section(".text.entry"))) int app_main(AppAPI *table)
                 delete_selected();
                 continue;
             }
-            api->uninstall();
+            uninstall();
             draw_uninstalled();
             while (api->wait_key() != K_CLEAR) { }
             return 0;

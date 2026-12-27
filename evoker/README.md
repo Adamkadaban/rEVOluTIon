@@ -2,19 +2,19 @@
 
 Evoker is the native launcher and runtime used by rEVOluTIon.
 
-- `launcher/launcher.c`: EVOKER's app list, file manager and settings. Its settings
-  are the archive file `EVOKERCF`. `SHOTS=dir sh tests/launcher/run.sh` tests it and
+- `launcher/launcher.c`: EVOKER's app list, file manager, and settings. Settings
+  are stored in `EVOKERCF`. `SHOTS=dir sh tests/launcher/run.sh` tests it and
   saves screenshots.
 - `sdk/runtime.S`, `runtime_extra.S`, `persistence.S`, `save_ps.S`,
   `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
   persistence, Protected Storage save slots, and held-key checks.
-- `sdk/app_loader.c`: finds apps in the archive and runs them in place, and the
-  archive file functions of the AppAPI.
+- `sdk/app_loader.c`: finds and runs apps in place from the archive, and
+  implements the AppAPI archive file functions.
 - `sdk/resolver.S`: firmware profile selection and OS/board call trampolines.
 - `tools/profiles.py`: per-firmware binding profiles shared by the resident
   and installer tooling.
 - `proto/icon_n.bin`, `proto/icon_s.bin`: normal and selected home tile icons.
-  `proto/app.png` is the icon of apps without one.
+  `proto/app.png` is the default icon for apps without one.
 - `tools/icons.py`: reads app icons.
 - `tools/build_all.py`: builds the launcher, selected apps, resident core,
   and installer package into `jailbreak/`.
