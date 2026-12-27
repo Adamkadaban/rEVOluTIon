@@ -35,8 +35,8 @@
       "title": "2048",
       "desc": "Slide and merge",
       "file": "apps/game2048.evapp",
-      "sha256": "bd0e0da42ab5f9762e2f21f3629a06bbc1eb0993041450e4ba3576937a3b518f",
-      "size": 2096
+      "sha256": "6f4516004e71809434b0cd2957824cb340b0af83f031253b4f29140090aa0a1e",
+      "size": 2104
     },
     {
       "id": "blocks",

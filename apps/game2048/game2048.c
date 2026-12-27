@@ -60,9 +60,9 @@ static void spawn_tile(void) {
     tiles[idx] = (rng_next() % 10 == 0) ? 4 : 2;
 }
 
-static void reset_game(void) {
+static void reset_game(AppAPI *api) {
     for (int i = 0; i < 16; i++) tiles[i] = 0;
-    score = 0; game_over = 0; rng_state = 0x5A17u;
+    score = 0; game_over = 0; rng_state ^= api->ticks() * 2654435761u;
     spawn_tile(); spawn_tile();
 }
 
@@ -156,14 +156,14 @@ static void draw_all(AppAPI *api) {
 
 EVO_ENTRY {
     load_best(api);
-    reset_game();
+    reset_game(api);
     for (;;) {
         draw_all(api);
         api->present();
         if (game_over) store_best(api);
         u16 k = api->wait_key();
         if (k == K_CLEAR) break;
-        if (k == K_F2 || k == K_ENTER) { store_best(api); reset_game(); continue; }
+        if (k == K_F2 || k == K_ENTER) { store_best(api); reset_game(api); continue; }
         if (game_over) continue;
         if (k == K_LEFT) do_move(0);
         else if (k == K_RIGHT) do_move(1);
