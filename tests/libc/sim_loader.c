@@ -159,9 +159,9 @@ static int launch(u32 mode, int want, uint32_t offset, uint32_t skew)
 void harness(void);
 void harness(void)
 {
-    static const int want[] = { 42, 7, 9, 134, 134, 134, 23 };
+    static const int want[] = { 42, 7, 9, 134, 134, 134, 23, 134 };
     int ok = 1;
-    for (u32 mode = 0; mode < 7; mode++)
+    for (u32 mode = 0; mode < 8; mode++)
         ok &= launch(mode, want[mode], mode & 1 ? 0x1000 : 0x40, 0);
     out(ok ? "TARGET PASS\n" : "TARGET FAIL\n");
     finish(ok);

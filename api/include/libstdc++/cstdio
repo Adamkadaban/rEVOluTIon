@@ -1,0 +1,15 @@
+// Used instead of the compiler's header, which expects functions that are not here.
+#ifndef EVO_LIBSTDCXX_CSTDIO
+#define EVO_LIBSTDCXX_CSTDIO
+#include <stdio.h>
+namespace std {
+using ::FILE; using ::fpos_t; using ::fopen; using ::freopen; using ::fclose; using ::fflush;
+using ::fread; using ::fwrite; using ::fgetc; using ::getc; using ::ungetc; using ::fgets;
+using ::fputc; using ::putc; using ::fputs; using ::fprintf; using ::vfprintf; using ::fscanf;
+using ::vfscanf; using ::fseek; using ::ftell; using ::fgetpos; using ::fsetpos;
+using ::rewind; using ::feof; using ::ferror; using ::clearerr; using ::remove;
+using ::rename; using ::printf; using ::vprintf; using ::puts; using ::putchar;
+using ::perror; using ::snprintf; using ::vsnprintf; using ::sprintf; using ::vsprintf;
+using ::sscanf; using ::vsscanf;
+}
+#endif

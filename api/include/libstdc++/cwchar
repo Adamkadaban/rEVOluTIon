@@ -1,0 +1,24 @@
+// Used instead of the compiler's header, which expects functions that are not here.
+#ifndef EVO_LIBSTDCXX_CWCHAR
+#define EVO_LIBSTDCXX_CWCHAR
+#include <wchar.h>
+// std::stoi and std::to_wstring for wide strings name these. They do not exist.
+extern "C" {
+long wcstol(const wchar_t *, wchar_t **, int);
+unsigned long wcstoul(const wchar_t *, wchar_t **, int);
+long long wcstoll(const wchar_t *, wchar_t **, int);
+unsigned long long wcstoull(const wchar_t *, wchar_t **, int);
+float wcstof(const wchar_t *, wchar_t **);
+double wcstod(const wchar_t *, wchar_t **);
+long double wcstold(const wchar_t *, wchar_t **);
+int vswprintf(wchar_t *, size_t, const wchar_t *, __builtin_va_list);
+}
+namespace std {
+using ::wcstol; using ::wcstoul; using ::wcstoll; using ::wcstoull; using ::wcstof;
+using ::wcstod; using ::wcstold; using ::vswprintf;
+using ::mbstate_t; using ::wint_t; using ::wcslen; using ::wcscmp; using ::wcsncmp;
+using ::wcscpy; using ::wcsncpy; using ::wcscat; using ::wcschr; using ::wcsrchr;
+using ::wcsstr; using ::wmemchr; using ::wmemcmp; using ::wmemcpy; using ::wmemmove;
+using ::wmemset; using ::btowc; using ::wctob;
+}
+#endif

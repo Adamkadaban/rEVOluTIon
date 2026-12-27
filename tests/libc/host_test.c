@@ -1086,6 +1086,8 @@ static void test_files(void)
     f = fopen("OTHER", "a");
     CHECK(fputc('+', f) == '+' && rename("OTHER", "MOVED") == 0 && archive_index("OTHER") < 0 && fclose(f) == 0);
     CHECK(archive_find("MOVED", &writes) && writes == 1001 && rename("MOVED", "OTHER") == 0);
+    f = fopen("OTHER", "r"); g = freopen("NOTHING", "r", f);
+    CHECK(f && !g && (f = fopen("OTHER", "r")) != NULL && freopen("FRESH", "w", f) == f && fclose(f) == 0);
     CHECK(remove("other") == 0 && remove("OTHER") == EOF);
 
     /* exit() stores what is still open. A reader keeps the old contents. */
@@ -1465,6 +1467,61 @@ static void test_more_compression(void)
     CHECK(!memcmp(got, want, 536) && got[536] == 0xEE);
 }
 
+double host_math(int function, double x, double y);
+
+/* Every function against the host's, over all kinds of numbers. */
+static void test_math_accuracy(void)
+{
+    static double (*const one[])(double) = {
+        sqrt, cbrt, exp, exp2, expm1, log, log2, log10, log1p, sin, cos, tan, asin, acos,
+        atan, sinh, cosh, tanh, asinh, acosh, atanh, erf, erfc, tgamma, lgamma, rint, round,
+        floor, ceil, trunc
+    };
+    static double (*const two[])(double, double) = {
+        pow, atan2, hypot, fmod, remainder, nextafter, fdim
+    };
+    static const double special[] = {
+        0, -0.0, 1, -1, 0.5, -0.5, 2, 3, -3, 1.5, -2.5, 10, 1e22, 1e308, -1e308, 5e-324, 2e-308,
+        __builtin_inf(), -__builtin_inf(), __builtin_nan("")
+    };
+    enum { ONE = sizeof one / sizeof *one, TWO = sizeof two / sizeof *two, SPECIAL = sizeof special / sizeof *special };
+    uint32_t state = 1;
+    for (int f = 0; f < ONE + TWO + 1; f++)
+        for (int i = 0; i < 20000; i++) {
+            double v[2];
+            for (int k = 0; k < 2; k++) {
+                state = state * 1664525 + 1013904223;
+                double r = state / 4294967296.0 - 0.5;
+                static const double scale[] = { 2, 20, 200, 1400, 1e-5, 1e5 };
+                v[k] = r * scale[(state >> 8) % 6];
+                if (state >> 5 & 1) v[k] = rint(v[k]);
+                if (i < SPECIAL * SPECIAL) v[k] = special[k ? i / SPECIAL : i % SPECIAL];
+            }
+            double x = v[0], y = v[1], want = host_math(f, x, y);
+            double got = f < ONE ? one[f](x) : f < ONE + TWO ? two[f - ONE](x, y) : fma(x, y, -x * y);
+            double allowed = fabs(want) * 2e-15;
+            if (f == ONE || (f < ONE && (one[f] == tgamma || one[f] == erfc))) allowed = fabs(want) * 1e-12;
+            if (f < ONE && one[f] == lgamma) allowed += 1e-14 * (1 + fabs(x));
+            int same = fabs(got - want) <= allowed;
+            if (isnan(want)) same = isnan(got);
+            else if (isinf(want)) same = got == want || fabs(got) > 1e307;
+            else if (fabs(want) < 1e-300) same = fabs(got) < 1e-299 && (want || got || signbit(want) == signbit(got));
+            if (f < ONE && (one[f] == sin || one[f] == cos || one[f] == tan) && isfinite(x) && fabs(x) > 1e6) continue;
+            if (same) continue;
+            char text[160];
+            host_snprintf(text, sizeof text, "function %d of %.17g, %.17g: %.17g, not %.17g", f, x, y, got, want);
+            host_log(text);
+            CHECK(same);
+        }
+    int q;
+    double whole;
+    CHECK(remquo(-29, 10, &q) == 1 && q == -3 && modf(-3.25, &whole) == -0.25 && whole == -3);
+    CHECK(frexp(-0x1p-1070, &q) == -0.5 && q == -1069 && ldexp(0.75, -1070) == 0x1.8p-1071 && ilogb(1e300) == 996);
+    CHECK(lrint(2.5) == 2 && lrint(3.5) == 4 && llround(-2.5) == -3 && nextafterf(1, 2) == 1 + 0x1p-23f);
+    CHECK(sinpi(1) == 0 && cospi(0.5) == 0 && hypotf(3, 4) == 5 && cbrtf(27) == 3 && log10(1e15) == 15);
+    CHECK(isless(1.0, 2.0) && !isless(1.0, NAN) && isunordered(1.0, NAN) && issubnormal(1e-310) && !issubnormal(0.0));
+}
+
 int evo_test_main(void);
 int evo_test_main(void)
 {
@@ -1485,6 +1542,7 @@ int evo_test_main(void)
     test_keypadc();
     test_graphx();
     test_math_time();
+    test_math_accuracy();
     test_compression();
     test_more_compression();
     test_numbers_from_text();

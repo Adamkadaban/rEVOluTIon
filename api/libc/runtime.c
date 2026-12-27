@@ -123,6 +123,16 @@ void abort(void)
     _Exit(134);
 }
 
+void __evo_fatal(const char *message)
+{
+    evo_console_write("\n", 1);
+    evo_console_write(message, strlen(message));
+    evo_console_write("\n", 1);
+    evo_console_present();
+    evo_api()->wait_key();
+    abort();
+}
+
 void __evo_assert_fail(const char *expr, const char *file, unsigned line)
 {
     char digits[11], *p = digits + sizeof digits;

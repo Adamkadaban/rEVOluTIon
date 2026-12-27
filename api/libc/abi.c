@@ -1,6 +1,7 @@
 /* Symbols that GCC and Clang reference implicitly on bare-metal Arm. */
 #include <stdlib.h>
 #include <string.h>
+#include "internal.h"
 
 #if defined(__arm__)
 
@@ -53,7 +54,7 @@ int __aeabi_atexit(void *arg, void (*fn)(void *), void *dso)
 void __cxa_pure_virtual(void) { abort(); }
 
 /* operator new and delete under their mangled names. new aborts when memory
- * runs out, since it can neither throw nor return NULL. */
+ * runs out, with a message, since it can neither throw nor return NULL. */
 void *__evo_new(size_t n) __asm__("_Znwj");
 void *__evo_new_array(size_t n) __asm__("_Znaj");
 void __evo_delete(void *p) __asm__("_ZdlPv");
@@ -68,7 +69,7 @@ void __evo_delete_array_nothrow(void *p) __asm__("_ZdaPvRKSt9nothrow_t");
 void *__evo_new(size_t n)
 {
     void *p = malloc(n);
-    if (!p) abort();
+    if (!p) __evo_fatal("Out of memory");
     return p;
 }
 

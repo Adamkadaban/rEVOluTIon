@@ -44,7 +44,7 @@ mode 4
   wait_key
   | mode 4 ready
   | Assertion failed: area == 37
-  | tests/libc/app_main.cpp:87
+  | tests/libc/app_main.cpp:90
   status 134
 mode 5
   first ctor
@@ -62,4 +62,14 @@ mode 6
   quick first
   | mode 6 ready
   status 23
+mode 7
+  first ctor
+  second ctor
+  c ctor
+  -5 1234567890123 0000beef 0.214 ok
+  wait_key
+  | mode 7 ready
+  | vector::_M_range_check: __n (which is 7)
+  |  >= this->size() (which is 3)
+  status 134
 TARGET PASS

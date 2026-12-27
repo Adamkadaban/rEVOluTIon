@@ -76,6 +76,11 @@ int check_c(void)
         if (visits == 2 && !setjmp(jump)) longjmp(jump, 0);
     }
 
+    {
+        volatile long double zero = 0, four = 4;
+        NEED(coshl(zero) == 1 && powl(four, 0.5L) == 2 && fmal(four, four, 1) == 17 && sizeof zero == 8);
+    }
+
     big_a.w[39] = 77;
     big_b = big_a;
     NEED(big_b.w[39] == 77);

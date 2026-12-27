@@ -112,6 +112,8 @@ def build():
     runtime = mode == "1" or mode == "auto" and any("main" in object_symbols(o) for o in objects)
     if runtime:
         libc = [api / "crt0.S", *discover(api / "libc")]
+        if any(s.suffix in build_app.CXX_SUFFIXES for s in sources) and build_app.cxx_library(cc):
+            libc.append(api / "libcxx/support.cpp")
         objects = compile_all(libc, "libc_", [*extra, "-I", str(api / "libc")]) + objects
 
     data = build_app.link_app(cc, ld, objects, work / "app.elf",

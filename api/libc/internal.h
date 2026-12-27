@@ -19,6 +19,12 @@ extern struct evo_crt_state __evo_crt_state;
 
 void __evo_run_init(void);
 
+#ifdef __cplusplus
+extern "C"
+#endif
+/* Show a message, wait for a key and end the program. */
+void __evo_fatal(const char *message) __attribute__((noreturn));
+
 /* Draw one character without presenting. */
 void __evo_console_putc(char c);
 /* A horizontal line in a GraphX color, clipped to the screen. */

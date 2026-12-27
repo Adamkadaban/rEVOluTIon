@@ -1,0 +1,1 @@
+#error "<iomanip> is not available on the calculator; use printf"

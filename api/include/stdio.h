@@ -45,6 +45,7 @@ void perror(const char *s);
  *
  * stdout and stderr are the text console. There is no stdin. */
 typedef struct evo_file FILE;
+typedef long fpos_t;
 
 #define FOPEN_MAX 8
 #define FILENAME_MAX 9
@@ -58,6 +59,7 @@ extern FILE *const stderr;
 #define stderr stderr
 
 FILE *fopen(const char *__restrict name, const char *__restrict mode);
+FILE *freopen(const char *__restrict name, const char *__restrict mode, FILE *__restrict f);
 int fclose(FILE *f);
 int fflush(FILE *f);
 size_t fread(void *__restrict buf, size_t size, size_t count, FILE *__restrict f);
@@ -73,6 +75,8 @@ int fprintf(FILE *__restrict f, const char *__restrict fmt, ...) EVO_PRINTF_FMT(
 int vfprintf(FILE *__restrict f, const char *__restrict fmt, va_list ap) EVO_PRINTF_FMT(2, 0);
 int fseek(FILE *f, long offset, int origin);
 long ftell(FILE *f);
+int fgetpos(FILE *__restrict f, fpos_t *__restrict position);
+int fsetpos(FILE *f, const fpos_t *position);
 void rewind(FILE *f);
 int feof(FILE *f);
 int ferror(FILE *f);

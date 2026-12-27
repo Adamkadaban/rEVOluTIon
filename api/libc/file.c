@@ -106,10 +106,10 @@ static void store_all(void)
     for (FILE *f = files; f != files + FOPEN_MAX; f++) store(f);
 }
 
-static FILE *file_open(const char *name, const char *mode)
+/* Open in `f`, or in any free place. */
+static FILE *file_open_in(FILE *f, const char *name, const char *mode)
 {
     unsigned flags;
-    FILE *f = files;
     char key[EVO_FILE_NAME];
 
     switch (mode ? *mode : 0) {
@@ -120,7 +120,7 @@ static FILE *file_open(const char *name, const char *mode)
     }
     if (strchr(mode, '+')) flags |= READ | WRITE;
     if (!copy_name(key, name)) { fail(EINVAL); return NULL; }
-    while (f->flags) if (++f == files + FOPEN_MAX) { fail(EMFILE); return NULL; }
+    if (!f) for (f = files; f->flags;) if (++f == files + FOPEN_MAX) { fail(EMFILE); return NULL; }
 
     size_t size;
     const void *data = find(key, &size);
@@ -143,6 +143,8 @@ static FILE *file_open(const char *name, const char *mode)
     f->flags = (unsigned short)flags;
     return f;
 }
+
+static FILE *file_open(const char *name, const char *mode) { return file_open_in(NULL, name, mode); }
 
 static int file_close(FILE *f)
 {
@@ -229,6 +231,13 @@ FILE *fopen(const char *__restrict name, const char *__restrict mode)
     return file_open(name, mode);
 }
 
+FILE *freopen(const char *__restrict name, const char *__restrict mode, FILE *__restrict f)
+{
+    if (f->flags & CONSOLE) { fail(EINVAL); return NULL; }
+    file_close(f);
+    return file_open_in(f, name, mode);
+}
+
 int fclose(FILE *f) { return file_close(f); }
 
 int fflush(FILE *f)
@@ -295,6 +304,13 @@ int fputs(const char *__restrict s, FILE *__restrict f)
 
 int fseek(FILE *f, long offset, int origin) { return file_seek(f, offset, origin); }
 long ftell(FILE *f) { return f->flags & CONSOLE ? fail(EINVAL) : (long)f->pos; }
+
+int fgetpos(FILE *__restrict f, fpos_t *__restrict position)
+{
+    *position = ftell(f);
+    return *position < 0 ? EOF : 0;
+}
+int fsetpos(FILE *f, const fpos_t *position) { return fseek(f, *position, SEEK_SET); }
 
 void rewind(FILE *f)
 {

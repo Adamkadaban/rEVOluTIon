@@ -1,0 +1,17 @@
+// Used instead of the compiler's header, which expects functions that are not here.
+#ifndef EVO_LIBSTDCXX_CSTDLIB
+#define EVO_LIBSTDCXX_CSTDLIB
+#include <bits/c++config.h>
+#define _GLIBCXX_INCLUDE_NEXT_C_HEADERS
+#include_next <stdlib.h>
+#undef _GLIBCXX_INCLUDE_NEXT_C_HEADERS
+#include <bits/std_abs.h>
+namespace std {
+using ::div_t; using ::ldiv_t; using ::lldiv_t; using ::div; using ::ldiv; using ::lldiv;
+using ::labs; using ::llabs; using ::malloc; using ::calloc; using ::realloc; using ::free;
+using ::atoi; using ::atol; using ::atoll; using ::atof; using ::strtol; using ::strtoll;
+using ::strtoul; using ::strtoull; using ::strtof; using ::strtod; using ::strtold;
+using ::rand; using ::srand; using ::qsort; using ::bsearch; using ::abort; using ::exit;
+using ::_Exit; using ::quick_exit; using ::atexit; using ::at_quick_exit;
+}
+#endif
