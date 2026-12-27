@@ -198,13 +198,61 @@ def _wait_for_defrag() -> None:
     """Wait until the calculator answers again after "defrag initiated" (DR)."""
     deadline = time.monotonic() + DEFRAG_TIMEOUT_S
     while True:
-        time.sleep(3)
+        time.sleep(1)
         try:
             evo_usb.get_dynamic_info()
             return
-        except Exception:
+        except (Exception, SystemExit):         # evo_usb exits if the port is gone
             if time.monotonic() > deadline:
                 raise
+
+
+def size_text(size: int) -> str:
+    return f"{size} bytes" if size < 1000 else f"{size / 1024:.1f} KB" if size < 100_000 \
+        else f"{size / 1024:.0f} KB" if size < 1_000_000 else f"{size / 1048576:.1f} MB"
+
+
+def abort_transfer() -> None:
+    """End a transfer that was cut off. The calculator takes no other one until then."""
+    link = evo_usb.connect()
+    try:
+        link.write(evo_usb.make_packet(0, "E", b"aborted"), timeout=2000)
+    finally:
+        evo_usb.release(link)
+    time.sleep(0.5)
+
+
+def _send(url: str, payload: bytes, timeout: int) -> None:
+    """Send one file with two packets on the way, the most that the calculator takes.
+
+    evo_usb waits for the answer to each packet, which takes a third longer.
+    """
+    chunks = evo_usb._split_element_aligned(evo_usb.encode(payload), 2000)
+    attributes = (evo_usb.file_attr('"', "B8") + evo_usb.file_attr("1", str(len(payload))) +
+                  evo_usb.file_attr("@"))
+    packets = [("S", evo_usb.S_INIT), ("F", url.encode()), ("A", attributes),
+               *(("D", chunk) for chunk in chunks), ("Z", b""), ("B", b"")]
+    link = evo_usb.connect()
+    try:
+        sent = 0
+        for answered, (kind, _) in enumerate(packets):
+            window = 2 if kind == "D" else 1
+            while sent < len(packets) and sent < answered + window and \
+                    (sent == answered or packets[sent][0] == "D"):
+                link.write(evo_usb.make_packet(sent, *packets[sent]), timeout=timeout)
+                sent += 1
+            sequence, answer, data = evo_usb.parse_packet(bytes(link.read(timeout=timeout)))
+            if answer == "E":
+                raise RuntimeError(f"calculator error on packet {kind} seq {answered}: "
+                                   f"{evo_usb.transfer_error_text(data)}")
+            if answer != "Y" or sequence != answered % 64:
+                break
+        else:
+            return
+    finally:
+        evo_usb.release(link)
+    abort_transfer()
+    evo_usb._put_request(url, payload, timeout=timeout)
 
 
 def _store(url: str, container: bytes) -> None:
@@ -216,7 +264,7 @@ def _store(url: str, container: bytes) -> None:
     """
     for attempt in range(4):
         try:
-            evo_usb._put_request(url, container, timeout=STORE_TIMEOUT_MS)
+            _send(url, container, STORE_TIMEOUT_MS)
             return
         except RuntimeError as exc:
             if attempt == 3 or not evo_usb.is_raw_transfer_error(str(exc), ("DR", "ER")):
@@ -233,11 +281,13 @@ def store_archive_container(name_tokens: bytes, container: bytes, type_id: int =
     _store(_archive_url(name_tokens, "xfr", type_id), container)
 
 
-def delete_archive_name(name_tokens: bytes, type_id: int = 15) -> None:
+def delete_archive_name(name_tokens: bytes, type_id: int = 15) -> bool:
+    """Returns whether the file was there."""
     try:
         evo_usb._put_request(_archive_url(name_tokens, "del", type_id), b"\x00")
+        return True
     except Exception:
-        pass
+        return False
 
 
 class InstallError(RuntimeError):
@@ -427,12 +477,27 @@ def warning_page(os_version):
                 hint = "Press Space to accept responsibility first."
 
 
-def doom_entry(package: dict) -> list[dict]:
-    """Doom's line in the app list. It fills most of the archive, so it starts off."""
-    if "doom" not in package:
-        return []
-    return [{"id": DOOM_APP, "title": "DOOM", "default": False,
-             "desc": "Classic 1993 FPS (2.6 MB, downloads the game data)"}]
+def _has_doom(existing: dict[str, int]) -> bool:
+    return existing.get(DOOM_APP, 0) > LARGEST_SCRIPT
+
+
+def app_choices(package: dict, existing: dict[str, int] | None = None) -> list[dict]:
+    """The lines of the app list. An update starts with the apps that are installed.
+
+    Doom fills most of the archive, so it starts off.
+    """
+    existing = existing or {}
+    update = "evosetup" in existing
+    apps = [dict(app, default=app["id"] in existing or not update) for app in package["apps"]]
+    if "doom" in package:
+        there = update and _has_doom(existing)
+        apps.append({"id": DOOM_APP, "title": "DOOM", "default": there,
+                     "desc": "Classic 1993 FPS" +
+                             ("" if there else " (2.6 MB, downloads the game data)")})
+    if update:
+        for app in apps:
+            app["desc"] += " (installed)" if app["default"] else ""
+    return apps
 
 
 def select_apps_tui(apps):
@@ -607,6 +672,11 @@ def _old_evoker() -> bool:
             evopack.SETUP_MARK.encode() not in _file_data("evosetup"))
 
 
+def _installed() -> dict[str, int]:
+    """Files to preselect apps by. Up to version 1.2, apps had other names."""
+    return {} if _old_evoker() else _archive_files()
+
+
 def _need_new_evoker() -> None:
     if _old_evoker():
         raise InstallError("this needs a newer EVOKER. Run the installer without options first")
@@ -627,7 +697,7 @@ def restart_old_evoker(ui: Progress) -> None:
         try:
             evo_usb.get_device_info()
             break
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             if time.monotonic() > deadline:
                 raise InstallError("the calculator did not come back. Turn it on and "
                                    "run the installer again") from exc
@@ -635,32 +705,83 @@ def restart_old_evoker(ui: Progress) -> None:
     ui.done("Restarted the calculator")
 
 
+def _same_file(name: str, data: bytes, existing: dict[str, int]) -> bool:
+    return existing.get(name) == len(data) and _file_data(name) == data
+
+
+def _doom_data(existing: dict[str, int]) -> list[str]:
+    """Doom's data files on the calculator, if they are complete."""
+    names = [name for name in DOOM_FILES if existing.get(name, 0) > LARGEST_SCRIPT]
+    if not names:
+        return []
+    last = _file_data(names[-1])
+    count = struct.unpack_from("<I", last, len(last) - 8)[0]
+    return names if last.startswith(DOOM_DATA_MAGIC) and names == DOOM_FILES[:count] else []
+
+
 def install(package: dict, selected: list[dict], ui: Progress) -> None:
+    """Install or update EVOKER with the selected apps.
+
+    The OS makes room in the archive by moving everything that was stored after the
+    first deleted file, which takes over a minute for Doom's data. So the files that
+    change least are stored first, and files that are the same stay where they are.
+    """
     script_name = "evosetup"
     target_os = DEVICE_OS or SUPPORTED_OS
     chosen = {app["id"] for app in selected}
     # Get everything that can fail out of the way before changing the calculator.
-    doom = prepare_doom(package, None, ui) if DOOM_APP in chosen else None
+    existing = _archive_files()
     try:
         _, modules, source = evopack.build_install_payload(
             JAILBREAK, package, os_version=target_os)
         module_type = evopack.profiles.module_type_for_os(target_os)
+        files = {app["id"]: (JAILBREAK / app["file"]).read_bytes()
+                 for app in package["apps"] if app["id"] in chosen}
     except Exception as exc:
         raise InstallError(f"Could not prepare installer payload: {exc}") from exc
-    if doom:
-        sizes = {name: len(data) for name, data in doom.items()}
-        sizes.update({name: len(raw) for name, raw in modules})
-        sizes.update({app["id"]: app["size"] for app in package["apps"] if app["id"] in chosen})
-        check_space(sizes, _archive_files())
+    if DOOM_APP in chosen:
+        there = _doom_data(existing)
+        doom = {DOOM_APP: (JAILBREAK / package["doom"]["file"]).read_bytes()} if there \
+            else prepare_doom(package, None, ui)
+        check_doom_names(doom, existing)
+        files = {**doom, **files}
+    names = [*(app["id"] for app in package["apps"]), *OLD_APP_FILES]
+    stored = {name: _file_data(name) for name in {*names, *files} if name in existing}
+    apps = [name for name in names if stored.get(name, b"").startswith(evopack.APP_MAGIC)]
+    for name in names:
+        if name in files and name in stored and name not in apps:
+            raise InstallError(f"the calculator has a Python file named {name.upper()}. "
+                               "Rename it first. No changes were made.")
+    same = [name for name, data in files.items() if stored.get(name) == data]
+    old = [name for name in apps if name not in files]
+    if DOOM_APP in chosen:
+        old += [name for name in DOOM_FILES if name in existing and name not in files and
+                not there and _is_doom_file(name, existing[name])]
+    elif "doom" in package and _has_doom(existing):         # deselected; saved games stay
+        old += [name for name in [DOOM_APP, *DOOM_FILES] if name in existing and
+                _is_doom_file(name, existing[name])]
+    script = _source_container(script_name, source)
+    sizes = {name: len(data) for name, data in files.items() if name not in same}
+    check_space({**sizes, "evosetup": len(script), **{name: len(raw) for name, raw in modules}},
+                existing, tuple(old))
     try:
         restart_old_evoker(ui)
-        ui.begin("Storing EVOKER in archive...")
-        for name in EVO_CHUNK_NAMES:
-            delete_archive_name(_name_tokens(name), module_type)
-            if module_type != 15:
-                delete_archive_name(_name_tokens(name), 15)
+        ui.begin("Removing old files...")
+        for name in [*sizes, *old]:
+            if name in existing:
+                delete_archive_name(_name_tokens(name))
+        for kind in {module_type, 15}:
+            for name in EVO_CHUNK_NAMES:            # they have no gaps
+                if not delete_archive_name(_name_tokens(name), kind):
+                    break
         delete_archive_name(_name_tokens(script_name))
         delete_archive_name(PY2RAM_TOKENS)
+        ui.done("Removed old files")
+        for name in sizes:
+            _store_file(name, files[name], ui)
+        if same:
+            ui.done(f"{len(same)} file(s) were up to date: " + ", ".join(n.upper() for n in same))
+        ui.begin("Storing EVOKER...")
         for mod, raw in modules:
             tokens = _name_tokens(mod)
             if module_type == 18:
@@ -669,10 +790,7 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
                 _store("hh01/xfr/var?memtarget=1&policy=1", raw)
             else:
                 store_archive_container(tokens, raw, module_type)
-        store_archive_container(
-            _name_tokens(script_name),
-            _source_container(script_name, source),
-        )
+        store_archive_container(_name_tokens(script_name), script)
         # PY2RAM tells the Python File Manager which archived scripts/modules to
         # copy into RAM on open (it consumes PY2RAM; post_install recreates it).
         py2ram_source = "".join(
@@ -682,18 +800,7 @@ def install(package: dict, selected: list[dict], ui: Progress) -> None:
             PY2RAM_TOKENS,
             _source_container("PY2RAM", py2ram_source, PY2RAM_TOKENS),
         )
-        ui.done(f"Stored EVOKER and {len(modules)} data module(s) in archive")
-        existing = _archive_files()
-        for name in OLD_APP_FILES:
-            if name in existing and _is_app_file(name):
-                delete_archive_name(_name_tokens(name))
-        for app in package["apps"]:
-            if app["id"] in chosen:
-                install_app(str(JAILBREAK / app["file"]), None, None, None, app["id"], ui)
-            elif app["id"] in existing and _is_app_file(app["id"]):
-                delete_archive_name(_name_tokens(app["id"]))
-        if doom:
-            store_doom(doom, ui)
+        ui.done(f"Stored EVOKER ({size_text(len(script) + sum(len(raw) for _, raw in modules))})")
 
         ui.ask(
             "On the calculator, open the Python App, select EVOSETUP, "
@@ -769,7 +876,7 @@ def install_app(app_file: str, title: str | None, desc: str | None,
                                    "Rename it, or choose another app name with --name")
             delete_archive_name(tokens)
         store_archive_container(tokens, _binary_container(data, tokens))
-        ui.done(f"Installed {label} as {name.upper()} ({len(data)} bytes)")
+        ui.done(f"Installed {label} as {name.upper()} ({size_text(len(data))})")
     except InstallError:
         raise
     except Exception as exc:
@@ -788,6 +895,13 @@ def check_space(sizes: dict[str, int], existing: dict[str, int], old: tuple = ()
         raise InstallError(
             f"not enough archive space: {need // 1024} KB needed, {free // 1024} KB free. "
             "Delete some files on the calculator and try again. No changes were made.")
+
+
+def _store_file(name: str, data: bytes, ui: Progress) -> None:
+    tokens = _name_tokens(name)
+    ui.begin(f"Storing {name.upper()} ({size_text(len(data))})...")
+    store_archive_container(tokens, _binary_container(data, tokens))
+    ui.done(f"Stored {name.upper()} ({size_text(len(data))})")
 
 
 def store_files(files: dict[str, bytes], ui: Progress, old: tuple = ()) -> None:
@@ -809,11 +923,12 @@ def store_files(files: dict[str, bytes], ui: Progress, old: tuple = ()) -> None:
             delete_archive_name(_name_tokens(name))
         for name, data in files.items():
             tokens = _name_tokens(name)
-            ui.begin(f"Storing {name.upper()} ({max(1, len(data) // 1024)} KB)...")
+            if name not in old and _same_file(name, data, existing):
+                ui.done(f"{name.upper()} is up to date")
+                continue
             if name in existing and name not in old:
                 delete_archive_name(tokens)
-            store_archive_container(tokens, _binary_container(data, tokens))
-            ui.done(f"Stored {name.upper()} ({len(data)} bytes)")
+            _store_file(name, data, ui)
     except Exception as exc:
         raise InstallError(f"USB communication failed: {_usb_reason(exc)}") from exc
 
@@ -865,7 +980,7 @@ def download_wad(ui: Progress) -> bytes:
                 if member.isfile() and member.size < DOOM_WAD_LIMIT:
                     data = archive.extractfile(member).read()
                     if hashlib.sha256(data).hexdigest() == DOOM_WAD_SHA256:
-                        ui.done(f"Downloaded DOOM1.WAD ({len(data) // 1024} KB)")
+                        ui.done(f"Downloaded DOOM1.WAD ({size_text(len(data))})")
                         return data
     except (OSError, EOFError, zlib.error, tarfile.TarError) as exc:
         raise InstallError(f"could not download the Doom data: {exc}. Try again, or use "
@@ -880,7 +995,11 @@ def install_doom(wad: str | None, ui: Progress) -> None:
         package = evopack.load_package(JAILBREAK)
     except Exception as exc:
         raise InstallError(f"Installation package error: {exc}") from exc
-    store_doom(prepare_doom(package, wad, ui), ui)
+    if not wad and _doom_data(_archive_files()):
+        ui.done("Doom's data is on the calculator already")
+        store_doom({DOOM_APP: (JAILBREAK / package["doom"]["file"]).read_bytes()}, ui)
+    else:
+        store_doom(prepare_doom(package, wad, ui), ui)
 
 
 def prepare_doom(package: dict, wad: str | None, ui: Progress) -> dict[str, bytes]:
@@ -907,23 +1026,28 @@ def prepare_doom(package: dict, wad: str | None, ui: Progress) -> dict[str, byte
         raise InstallError(f"could not convert {wad}: {exc}") from exc
     except (ValueError, IndexError, struct.error) as exc:
         raise InstallError(f"could not convert {wad}: the file is damaged") from exc
-    ui.done(f"Converted {Path(wad).name} ({sum(map(len, parts)) // 1024} KB)")
+    ui.done(f"Converted {Path(wad).name} ({size_text(sum(map(len, parts)))})")
     # The app goes last: a launcher entry means that its data is complete.
     files = dict(zip(DOOM_FILES, parts))
     files[DOOM_APP] = app
     return files
 
 
+def check_doom_names(files: dict[str, bytes], existing: dict[str, int]) -> None:
+    for name in files:
+        if name in existing and not _is_doom_file(name, existing[name]):
+            raise InstallError(f"the calculator has a Python file named {name.upper()}. "
+                               "Rename it first")
+
+
 def store_doom(files: dict[str, bytes], ui: Progress) -> None:
     existing = _archive_files()
-    old = []
-    for name in [DOOM_APP, *DOOM_FILES]:
-        if name in existing:
-            if _is_doom_file(name, existing[name]):
-                old.append(name)
-            elif name in files:
-                raise InstallError(f"the calculator has a Python file named {name.upper()}. "
-                                   "Rename it first")
+    check_doom_names(files, existing)
+    # Without data in `files`, that on the calculator stays.
+    ours = [name for name in ([DOOM_APP, *DOOM_FILES] if len(files) > 1 else [DOOM_APP])
+            if name in existing and _is_doom_file(name, existing[name])]
+    old = [name for name in ours if name not in files or
+           not _same_file(name, files[name], existing)]
     store_files(files, ui, tuple(old))
 
 
@@ -975,7 +1099,11 @@ def main(argv=None) -> int:
         print("rEVOluTIon - TI-84 Evo installer")
         print(f"Supported firmware: OS {', '.join(SUPPORTED_OS_VERSIONS)}\n")
     try:
-        info = evo_usb.get_device_info()
+        try:
+            info = evo_usb.get_device_info()
+        except RuntimeError:
+            abort_transfer()
+            info = evo_usb.get_device_info()
     except Exception:
         if interactive:
             show_cursor()
@@ -1060,7 +1188,7 @@ def main(argv=None) -> int:
                 show_cursor()
                 draw(page_header() + ["  Cancelled. No changes were made."])
                 return 0
-            selected = select_apps_tui(package["apps"] + doom_entry(package))
+            selected = select_apps_tui(app_choices(package, _installed()))
             if selected is None:
                 show_cursor()
                 draw(page_header() + ["  Cancelled. No changes were made."])
@@ -1095,6 +1223,10 @@ def main(argv=None) -> int:
                 "  " + dim("press ON while holding, then choose Reset, Erase Scratch only."),
             ])
             return 0
+        except InstallError as exc:
+            show_cursor()
+            draw(page_header() + ["  " + red(str(exc)), "  No changes were made."])
+            return 1
         except KeyboardInterrupt:
             show_cursor()
             print("\nCancelled.")
@@ -1109,7 +1241,11 @@ def main(argv=None) -> int:
     if accept != "i agree":
         print("Cancelled. No changes were made.")
         return 0
-    selected = select_apps_cli(package["apps"] + doom_entry(package))
+    try:
+        selected = select_apps_cli(app_choices(package, _installed()))
+    except InstallError as exc:
+        print(f"\n{exc}")
+        return 1
     titles = ", ".join(a["title"] for a in selected)
     confirm = input(f"\nInstall EVOKER with {len(selected)} app(s): {titles}? [Y/n]: ").strip().lower()
     if confirm not in ("", "y", "yes"):
