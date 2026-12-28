@@ -81,16 +81,23 @@ enum { HEAP_MAIN_END = 5, HEAP_DOWN_START = 6 };
 #endif
 typedef struct {
     u8 class, class2, pad[2];
-    u8 archived, pad2[4], length;
+    u8 archived, pad2[3], one, length;
     u16 pad3;
     u32 methods, value, unused;
     u16 name[];
 } Variable;
 
+#define ENTRY_TYPE       1u             /* for FW_ALLOC, as the OS uses them */
+#define LIST_TYPE        3u             /* goes below the resident, which is running and must not move */
 #define FILE_CLASS       0x11u
 #define FILE_PREFIX      8u
 #define FILE_NAME_MAX    8
 #define FILE_SIZE_MAX    0xFFFFFu
+/* Files that apps write start with this header, which they never see. When a computer
+ * lists the files, the OS reads each one like a Python program, with the length of a
+ * name in word 2, and the calculator resets if that is too long. Zeros are safe. */
+#define FILE_MAGIC       0x31465645u    /* "EVF1" */
+#define FILE_HEADER      16u
 #ifndef ARCHIVE_BASE
 #define ARCHIVE_BASE     0x00D00000u
 #define ARCHIVE_END      0x01000000u
@@ -226,7 +233,15 @@ static u32 free_space(void)
     return low - ARCHIVE_BASE;
 }
 
-/* Returns the file's inner data, or 0. */
+/* Skip the header of a file that an app wrote. */
+static const u8 *contents(const u8 *data, u32 *size)
+{
+    if (*size <= FILE_HEADER || ((u32)data & 3) || *(const u32 *)data != FILE_MAGIC) return data;
+    *size -= FILE_HEADER;
+    return data + FILE_HEADER;
+}
+
+/* Returns the file's contents, or 0. */
 static const u8 *find(const u16 *key, u32 bytes, u32 *size)
 {
     ArchiveInfo info;
@@ -236,18 +251,22 @@ static const u8 *find(const u16 *key, u32 bytes, u32 *size)
     ((void (*)(u32, void *))fw(FW_ARCHIVE_DESC))(entry, &info);
     u32 base = info.w[9], total = info.w[5], inner = info.w[7];
     if (!base || total <= inner) return 0;
-    if (size) *size = total - inner;
-    return (const u8 *)base + inner;
+    total -= inner;
+    const u8 *data = contents((const u8 *)base + inner, &total);
+    if (size) *size = total;
+    return data;
 }
 
-static void store(const u16 *key, u32 bytes, const void *data, u32 size)
+static void store(const u16 *key, u32 bytes, const void *data, u32 size, u32 header)
 {
-    u32 prefix[2] = {1, 0x1101};
+    u32 prefix[2] = {1, 0x1101}, start[FILE_HEADER / 4] = {FILE_MAGIC, 0, 0, 0};
     typedef void (*create_fn)(u32, const void *, u32, u32, u32, u32, void *);
     typedef void (*write_fn)(u32, const void *, u32, u32, const void *, u32);
-    ((create_fn)fw(FW_ARCHIVE_CREATE))(FILE_CLASS, key, bytes, size, FILE_PREFIX, 0, 0);
-    ((write_fn)fw(FW_ARCHIVE_WRITE))(FILE_CLASS, key, bytes, 0, prefix, FILE_PREFIX);
-    ((write_fn)fw(FW_ARCHIVE_WRITE))(FILE_CLASS, key, bytes, FILE_PREFIX, data, size);
+    write_fn write = (write_fn)fw(FW_ARCHIVE_WRITE);
+    ((create_fn)fw(FW_ARCHIVE_CREATE))(FILE_CLASS, key, bytes, header + size, FILE_PREFIX, 0, 0);
+    write(FILE_CLASS, key, bytes, 0, prefix, FILE_PREFIX);
+    if (header) write(FILE_CLASS, key, bytes, FILE_PREFIX, start, header);
+    write(FILE_CLASS, key, bytes, FILE_PREFIX + header, data, size);
 }
 
 /* A file name that is not in use, for a file that is deleted right away. */
@@ -283,11 +302,19 @@ __attribute__((used)) int api_file_delete(const char *name)
 }
 
 /* Delete a file and its entry in the OS's list of variables. The OS moves its
- * heap, so no app may be running. Files made since the last restart have no entry. */
+ * heap, so no app may be running. */
 static void delete_listed(const u16 *key, u32 bytes)
 {
     ((void (*)(const u16 *, u32, u32))fw(FW_VAR_DELETE))(key, FILE_CLASS, 1);
     if (find(key, bytes, 0)) retire(key, bytes, 0);
+}
+
+/* The OS's list of variables: entry count, size in bytes, capacity, then a handle for
+ * each entry. Returns 0 if it does not look like that. */
+static u32 *variables(void)
+{
+    u32 *list = *(u32 **)*(const u32 *)VARIABLES;
+    return list[0] <= list[2] && list[1] == 4 * (list[2] + 3) ? list : 0;
 }
 
 /* The OS also lists every variable in RAM, by name. Take deleted files off that
@@ -297,11 +324,10 @@ static void forget_deleted_files(void)
 {
     volatile u32 *gone = (volatile u32 *)(resident_base() + FILES_GONE_OFF);
     for (u32 before = ~0u; *gone;) {
-        /* Entry count, size in bytes, capacity, then a handle for each entry. */
-        const u32 *list = *(const u32 **)*(const u32 *)VARIABLES;
-        u32 count = list[0];
+        const u32 *list = variables();
+        u32 count = list ? list[0] : ~0u;
         *gone = 0;
-        if (count >= before || count > list[2] || list[1] != 4 * (list[2] + 3)) return;
+        if (count >= before) return;
         before = count;
         for (u32 i = 0; i < count; i++) {
             const Variable *v = *(const Variable *const *)list[3 + i];
@@ -311,11 +337,98 @@ static void forget_deleted_files(void)
             key[v->length] = 0;
             if (find(key, v->length * 2u, 0)) continue;
             if (free_space() < 0x100) return;
-            store(key, v->length * 2u, key, 4);
+            store(key, v->length * 2u, key, 4, 0);
             delete_listed(key, v->length * 2u);
             *gone = 1;                  /* the list has moved: start again */
             break;
         }
+    }
+}
+
+static const Variable *variable(const u32 *list, u32 index)
+{
+    return *(const Variable *const *)list[3 + index];
+}
+
+static int same_name(const u16 *a, const u16 *b, u32 length)
+{
+    while (length && *a == *b) a++, b++, length--;
+    return !length;
+}
+
+/* EVOKER puts its own files back after Python has taken them. They have no entry on
+ * purpose, or Python would take them again before the next restart. */
+static int is_ours(const u16 *name, u32 length)
+{
+    u16 key[FILE_NAME_MAX + 2];
+    encode_name("EVOSETUP", key);
+    if (length == 8 && same_name(name, key, 8)) return 1;
+    if (length == 4 && same_name(name, key, 3)) return 1;       /* EVOA to EVOZ */
+    encode_name("PY2RAM", key);
+    return length == 6 && same_name(name, key, 6);
+}
+
+/* The next archive file, from `*end` down, that computers cannot see: the OS only
+ * makes entries for files that it stores itself, and for all of them at a restart. */
+static const Record *hidden_file(u32 *end)
+{
+    const u32 *list = variables();
+    for (const Record *r; list && (r = next_record(end)) != 0;) {
+        u32 length = r->name_bytes / 2, i = 0;
+        const u32 *data = (const u32 *)(*end + r->inner);
+        if (r->status != ARCHIVE_ACTIVE || r->class != FILE_CLASS || !length || length > FILE_NAME_MAX ||
+            r->length <= r->inner || ((u32)data & 3) || is_ours(r->name, length)) continue;
+        /* The OS reads lengths from byte 8 on, and crashes if they are too large. */
+        u32 size = r->length - r->inner;
+        if (size > 8 && (size < 16 || data[2] || data[3])) continue;
+        for (; i < list[0]; i++) {
+            const Variable *v = variable(list, i);
+            if (v->class == FILE_CLASS && v->length == length && same_name(v->name, r->name, length)) break;
+        }
+        if (i == list[0]) return r;
+    }
+    return 0;
+}
+
+/* Put new files on the OS's list, the way the OS does it. Every allocation can move the
+ * heap, so no app may be running, and nothing in it is kept across one. */
+static void list_new_files(void)
+{
+    typedef u32 (*alloc_fn)(u32, u32);
+    u32 end = ARCHIVE_END, methods = 0;
+    const u32 *known = variables();
+    for (u32 i = 0; known && i < known[0] && !methods; i++)
+        if (variable(known, i)->class == FILE_CLASS) methods = variable(known, i)->methods;
+    if (!methods) return;
+    for (const Record *r; (r = hidden_file(&end)) != 0;) {
+        u32 length = r->name_bytes / 2, *list = variables();
+        if (list[0] + 2 >= list[2]) {
+            u32 larger = ((alloc_fn)fw(FW_ALLOC))(LIST_TYPE, list[1] + 40), old = *(u32 *)VARIABLES;
+            if (!larger) return;
+            u32 *to = *(u32 **)larger;
+            list = variables();
+            for (u32 i = 0; i < list[0] + 3; i++) to[i] = list[i];
+            to[1] += 40;
+            to[2] += 10;
+            *(u32 *)VARIABLES = larger;
+            /* What is below a freed block moves up. Above the resident, leave it until
+             * the next restart. */
+            if (*(u32 *)old < (u32)resident_base()) ((void (*)(u32))fw(FW_FREE))(old);
+        }
+        u32 size = sizeof(Variable) + 2 * (length + 1);
+        u32 handle = ((alloc_fn)fw(FW_ALLOC))(ENTRY_TYPE, size);
+        if (!handle) return;
+        Variable *v = *(Variable **)handle;
+        for (u32 i = 0; i < size; i++) ((u8 *)v)[i] = 0;
+        v->class = v->class2 = FILE_CLASS;
+        v->archived = v->one = 1;
+        v->length = (u8)length;
+        v->methods = methods;
+        for (u32 i = 0; i < length; i++) v->name[i] = r->name[i];
+        list = variables();
+        for (u32 i = list[0]; i; i--) list[3 + i] = list[2 + i];
+        list[3] = handle;
+        list[0]++;
     }
 }
 
@@ -355,7 +468,7 @@ static void reclaim_archive(void)
     api->draw_text_center(160, 124, "DO NOT TURN OFF", 0x8410, 1);
     api->present();
     /* Retiring a record is the way to ask the OS to collect. */
-    store(key, 10, key, 4);
+    store(key, 10, key, 4, 0);
     retire(key, 10, 1);
 }
 
@@ -461,12 +574,14 @@ static void settle_keys(void)
     }
 }
 
-/* Nothing runs from the archive now, so clean up after deleted and replaced files. */
+/* Nothing runs from the archive now, so clean up after new, deleted and replaced files. */
 static void clean_up(u32 released, void (*release)(void), void (*restore)(void))
 {
-    if (*(volatile u32 *)(resident_base() + FILES_GONE_OFF)) {
+    u32 end = ARCHIVE_END;
+    if (*(volatile u32 *)(resident_base() + FILES_GONE_OFF) || hidden_file(&end)) {
         if (!released) release();       /* the back buffer would move, too */
         forget_deleted_files();
+        list_new_files();
         released = 1;
     }
     if (released) restore();
@@ -512,10 +627,10 @@ __attribute__((used)) int app_run(u32 index, void (*release)(void), void (*resto
 /* The largest file that fits without collecting garbage. */
 __attribute__((used)) u32 api_file_space(void)
 {
-    u32 space = free_space(), kept = ARCHIVE_SPARE + sizeof(Record) + FILE_PREFIX;
+    u32 space = free_space(), kept = ARCHIVE_SPARE + sizeof(Record) + FILE_PREFIX + FILE_HEADER;
     if (space <= kept) return 0;
     space = (space - kept) & ~3u;
-    return space < FILE_SIZE_MAX ? space : FILE_SIZE_MAX;
+    return space < FILE_SIZE_MAX - FILE_HEADER ? space : FILE_SIZE_MAX - FILE_HEADER;
 }
 
 /* Never collects garbage: that would move the running app and its files. */
@@ -523,14 +638,14 @@ __attribute__((used)) int api_file_write(const char *name, const void *data, u32
 {
     u16 key[FILE_NAME_MAX + 2];
     u32 bytes = encode_name(name, key);
-    if (!bytes || !size || size > FILE_SIZE_MAX) return -1;
+    if (!bytes || !size || size > FILE_SIZE_MAX - FILE_HEADER) return -1;
     int exists = find(key, bytes, 0) != 0;
     if (size > api_file_space()) {
         *(volatile u32 *)(resident_base() + ROOM_WANTED_OFF) = size;
         return -2;
     }
     if (exists) retire(key, bytes, 0);
-    store(key, bytes, data, size);
+    store(key, bytes, data, size, FILE_HEADER);
     return 0;
 }
 
@@ -551,8 +666,10 @@ __attribute__((used)) const void *api_file_next(u32 *cursor, char *name, u32 *si
         }
         if (n < count) continue;
         name[n] = 0;
-        if (size) *size = r->length - r->inner;
-        return (const u8 *)end + r->inner;
+        u32 length = r->length - r->inner;
+        const u8 *data = contents((const u8 *)end + r->inner, &length);
+        if (size) *size = length;
+        return data;
     }
     return 0;
 }

@@ -129,6 +129,19 @@ class InstallerTests(unittest.TestCase):
                     self.doom(calculator, install.remove_doom)
                 self.assertEqual(calculator.log, [])
 
+    def test_reading_is_tried_again(self):
+        for failures, error in ((2, None), (3, "timed out"), (1, "calculator error: BZ")):
+            answers = [RuntimeError(error or "timed out")] * failures + [b"contents"]
+            client = FakeCalculator().client()
+            client._get_request = mock.Mock(side_effect=answers)
+            with mock.patch.object(install, "evo_usb", client), \
+                    mock.patch.object(install, "abort_transfer", side_effect=OSError):
+                if error:
+                    with self.assertRaisesRegex(install.InstallError, "could not read DATA1"):
+                        install._file_data("data1")
+                else:
+                    self.assertEqual(install._file_data("data1"), b"contents")
+
     def test_appvar_files_are_unpacked(self):
         def appvar(contents, kind=0x15):
             var = struct.pack("<H", len(contents)) + contents

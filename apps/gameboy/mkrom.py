@@ -11,6 +11,7 @@ No games are included with rEVOluTIon. Use your own copies.
 """
 import argparse
 from pathlib import Path
+import re
 import struct
 import sys
 import zipfile
@@ -18,6 +19,8 @@ import zlib
 
 MAGIC = b"EGB1"
 PART_MAGIC = b"EGB2"
+SAVE = struct.Struct("<4sI8xII8x")  # src/store.c
+SAVE_VERSION = 29               # offset in it
 BANK = 0x4000
 BANKS_PER_FILE = 42             # src/store.c
 # Every file needs zeros in bytes 8 to 15, see LISTABLE in src/app.h.
@@ -73,8 +76,9 @@ def convert(data, title=None):
              (data[i:i + BANK] for i in range(0, len(data), BANK))]
     stored = list(order)
     crc, name = zlib.crc32(data), game_id(data)
-    title = (title or rom_title(data) or "GAME").encode("ascii", "replace")[:23]
-    header = HEADER.pack(MAGIC, crc, len(index), len(stored), MULTICART in data[:BANK],
+    multicart = MULTICART in data[:BANK]
+    title = (title or (multicart and "POKEMON RED-BLUE") or rom_title(data) or "GAME").encode("ascii", "replace")[:23]
+    header = HEADER.pack(MAGIC, crc, len(index), len(stored), multicart,
                          name.encode(), title) + struct.pack(f"<{len(index)}H", *index)
     header += bytes(-len(header) % 4)
     files = {}
@@ -83,6 +87,41 @@ def convert(data, title=None):
         files[name + chr(ord("A") + part // BANKS_PER_FILE)] = \
             start + b"".join(stored[part:part + BANKS_PER_FILE])
     return files
+
+
+def read_save(data):
+    """The number and the memory of a battery save (src/store.c), or None if damaged."""
+    if len(data) <= SAVE.size:
+        return None
+    magic, number, size, crc = SAVE.unpack_from(data)
+    memory, at = bytearray(), SAVE.size
+    if magic != b"EGBS" or data[SAVE_VERSION] != 1:
+        return None
+    while len(memory) < size and at + 1 < len(data):
+        count = data[at]
+        if count < 128:
+            memory += data[at + 1:at + 2 + count]
+            at += 2 + count
+        else:
+            memory += data[at + 1:at + 2] * (count - 125)
+            at += 2
+    return (number, bytes(memory)) if len(memory) == size and zlib.crc32(memory) == crc else None
+
+
+def sav_files(rom, memory):
+    """Save memory as .sav files by title. `rom` is a game's first file, or empty."""
+    title, multicart = "", 0
+    if len(rom) >= HEADER.size and rom.startswith(MAGIC):
+        *_, multicart, _, title = HEADER.unpack_from(rom)
+        title = re.sub(r"[^\w .()+&'-]", "_", title.split(b"\0")[0].decode("ascii", "replace"))
+        title = title.strip(" .")
+    if not multicart:
+        return {title: memory} if any(memory) else {}
+    # The 2-in-1 gives each of its games a half. Pokemon draws in the first bank, and
+    # saves in the others.
+    half = len(memory) // 2
+    games = {"Pokemon Blue": memory[:half], "Pokemon Red": memory[half:]}
+    return {name: part for name, part in games.items() if any(part[0x2000:])}
 
 
 if __name__ == "__main__":

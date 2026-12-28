@@ -1,12 +1,12 @@
 [
-  {"name": "game2048", "title": "2048", "desc": "Slide and merge"},
-  {"name": "blocks", "title": "BLOCKS", "desc": "Falling blocks"},
-  {"name": "chess", "title": "CHESS", "desc": "Chess vs CPU"},
+  {"name": "game2048", "title": "2048", "desc": "Slide and merge", "files": "G2048SV"},
+  {"name": "blocks", "title": "BLOCKS", "desc": "Falling blocks", "files": "BLOCKSV"},
+  {"name": "chess", "title": "CHESS", "desc": "Chess vs CPU", "files": "CHESSSV"},
   {"name": "connect4", "title": "CONNECT 4", "desc": "Four in a row"},
   {"name": "fractals", "title": "FRACTALS", "desc": "Mandelbrot explorer"},
   {"name": "gameboy", "title": "GAME BOY", "desc": "Game Boy emulator"},
   {"name": "life", "title": "LIFE", "desc": "Conway's Life"},
   {"name": "mines", "title": "MINES", "desc": "Minesweeper"},
   {"name": "pong", "title": "PONG", "desc": "Paddle duel vs CPU"},
-  {"name": "snake", "title": "SNAKE", "desc": "Arcade classic"}
+  {"name": "snake", "title": "SNAKE", "desc": "Arcade classic", "files": "SNAKESV"}
 ]

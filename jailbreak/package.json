@@ -8,12 +8,12 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "a30fa45b19beda764ad780a4eeca098f487637ebc117e6e9e4f7b002571a589b",
-    "size": 38016
+    "sha256": "704b7487c9942ec628a031fe946ed7aac9907991f4343721081382427913dc9f",
+    "size": 39552
   },
   "alloc": {
     "file": "alloc_payload.bin",
-    "sha256": "89c0f81b9c910fc1ec779a62e32c89e66cf36e567186e5e3e05cfa2d294a1250",
+    "sha256": "4523bbcf7c313dc48a99de23c2ab5a5fd01ee271119c65a256b694e6364175dc",
     "size": 988
   },
   "assets": {
@@ -36,24 +36,24 @@
       "title": "2048",
       "desc": "Slide and merge",
       "file": "apps/game2048.evapp",
-      "sha256": "106c49a1263c93887d4e6e16c44ce90e57c7799ffe52a64abb82d9535d223c7b",
-      "size": 2616
+      "sha256": "442c386d2233036cad5379248823ff09dc32fa4ca3d8ad7823fd2c15724737af",
+      "size": 2828
     },
     {
       "id": "blocks",
       "title": "BLOCKS",
       "desc": "Falling blocks",
       "file": "apps/blocks.evapp",
-      "sha256": "8e489643cfad439ec80820eee88d46466259434b53c9d22051762bed743b06fa",
-      "size": 5740
+      "sha256": "3b683917d21060303c0c732ccd174947321e08cfcf31ba63d663a698b03ee227",
+      "size": 5968
     },
     {
       "id": "chess",
       "title": "CHESS",
       "desc": "Chess vs CPU",
       "file": "apps/chess.evapp",
-      "sha256": "d83080912c397b31b2301b9ae30242135e8a81ef599511fcfbd45b2bd43b4627",
-      "size": 6752
+      "sha256": "6ba2aa53254774455e60e1693782184dc59137c3058032c6abb5e9c08e9b2560",
+      "size": 6972
     },
     {
       "id": "connect4",
@@ -108,8 +108,8 @@
       "title": "SNAKE",
       "desc": "Arcade classic",
       "file": "apps/snake.evapp",
-      "sha256": "58900b28920a7188cc3769cca66ce120fba47ba340933715abf4710fe60268f5",
-      "size": 6292
+      "sha256": "a0f123a488616316fbd903728d74d88019f6d924d421cd1c8566d8fa9fa2d577",
+      "size": 6504
     }
   ],
   "doom": {

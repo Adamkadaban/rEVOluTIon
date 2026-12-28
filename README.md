@@ -33,6 +33,18 @@ To update, download the new release and run its installer the same way. The apps
 
 The installer lets you choose which bundled apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md). Doom is off by default because it uses most of the archive: with all eleven apps, about 150 KB stays free. If you select it, the installer downloads the shareware game data. The Game Boy emulator comes without games: [add your own ROMs](apps/gameboy/README.md) with `--game`. To remove an app later, select it in EVOKER and press DEL.
 
+## Back up saves
+
+Saves, scores and settings are files in the calculator's archive. Copy them to a new folder on the computer:
+
+```bash
+python3 installer/install.py --backup my-saves
+```
+
+Put them back with `--restore my-saves`, which asks before it replaces anything. In-game saves of Game Boy games are also written as `.sav` files for other emulators. Python programs are not included.
+
+After updating from EVOKER 2.2.1 or older, open each game once before the first backup. Saved games from Doom have to be loaded and saved again.
+
 ## Build from source
 
 Clone the repository instead of downloading the release ZIP:

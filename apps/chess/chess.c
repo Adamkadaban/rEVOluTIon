@@ -1,5 +1,6 @@
 #include "evo_api.h"
 #include "evo_lib.h"
+#include "../save.h"
 
 /* ChessCE-inspired frontend. Independent engine and piece artwork.
  * See THIRD_PARTY_NOTICES.md. a8 = 0, h1 = 63; side is +1 white, -1 black. */
@@ -247,7 +248,8 @@ static int computer(AppAPI *api,Game *g) {
     return s.key;
 }
 
-/* Versioned, padding-independent save. One slot; invalid records don't
+#define CHESS_SAVE "CHESSSV", 1, 0x01434543   /* file, old slot, "CEC\1" */
+/* Versioned, padding-independent save. One file; invalid records don't
  * overwrite setup or in-progress state. Hash covers every payload byte. */
 enum { SAVE_BYTES=90 };
 static u16 digest(const u8 *buf) {
@@ -266,11 +268,11 @@ static void save(AppAPI *api,const Game *g) {
     }
     for(int i=0;i<4;i++) { b[80+i]=g->steps>>(8*i); b[84+i]=g->rng>>(8*i); }
     u16 tag=digest(b); b[88]=tag; b[89]=tag>>8;
-    api->save_write(1,b,sizeof b);
+    store_save(api,CHESS_SAVE,b,sizeof b);
 }
 static int load(AppAPI *api,Game *g) {
     u8 b[SAVE_BYTES];
-    if(api->save_size(1)!=sizeof b || api->save_read(1,b,sizeof b)!=sizeof b ||
+    if(!load_save(api,CHESS_SAVE,b,sizeof b) ||
        b[0]!='C'||b[1]!='E'||b[2]!='C'||b[3]!=1||digest(b)!=(b[88]+256*b[89])) return 0;
     if(b[68]>1 || b[69]>64 || b[70]>15 || b[71]>2 || b[72]>1 || b[73]>1 ||
        b[74]>63 || b[75]>63 || b[76]>64 || b[77]>64 || b[78]>1 || b[79]>1) return 0;

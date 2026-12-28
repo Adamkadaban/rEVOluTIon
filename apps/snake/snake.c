@@ -2,6 +2,7 @@
 #include "evo_api.h"
 #include "evo_keys.h"
 #include "evo_lib.h"
+#include "../save.h"
 
 enum {
     COLS = 30,
@@ -204,8 +205,8 @@ enum {
     FOOT_Y = 222,
 };
 
-#define SNAKE_SAVE_SLOT 3
 #define SNAKE_SAVE_TAG 0x454b414eu
+#define SNAKE_SAVE "SNAKESV", 3, SNAKE_SAVE_TAG /* file, old slot */
 typedef struct { u32 tag, best; } Save;
 
 typedef struct {
@@ -378,7 +379,7 @@ static void commit(AppAPI *a) {
     if (app.g.score <= app.saved.best) return;
     app.saved.best = app.g.score;
     app.saved.tag = SNAKE_SAVE_TAG;
-    a->save_write(SNAKE_SAVE_SLOT, &app.saved, sizeof app.saved);
+    store_save(a, SNAKE_SAVE, &app.saved, sizeof app.saved);
 }
 
 static void title_art(AppAPI *a) {
@@ -525,12 +526,8 @@ EVO_ENTRY {
     u32 hour = 0, minute = 0;
     app.saved.tag = SNAKE_SAVE_TAG;
     app.saved.best = 0;
-    if (api->save_size(SNAKE_SAVE_SLOT) == sizeof app.saved) {
-        Save loaded;
-        if (api->save_read(SNAKE_SAVE_SLOT, &loaded, sizeof loaded) == sizeof loaded &&
-            loaded.tag == SNAKE_SAVE_TAG)
-            app.saved = loaded;
-    }
+    Save loaded;
+    if (load_save(api, SNAKE_SAVE, &loaded, sizeof loaded)) app.saved = loaded;
     app.speed = SPEED_DEFAULT;
     app.walls = 1;
     app.g.rng = 0;

@@ -1,6 +1,7 @@
 /* 2048. See THIRD_PARTY_NOTICES.md. */
 #include "evo_api.h"
 #include "evo_lib.h"
+#include "../save.h"
 
 #define CELL 42
 #define GAP 5
@@ -12,24 +13,21 @@ static int tiles[16];
 static int score, game_over;
 static u32 rng_state;
 
-#define SAVE_SLOT 2
 #define SAVE_TAG 0x38343032u
+#define SAVE_FILE "G2048SV", 2, SAVE_TAG      /* file, old slot */
 typedef struct { u32 tag; int best; } Save;
 static Save saved, stored;
 
 static void load_best(AppAPI *api) {
     Save loaded;
-    if (api->save_size(SAVE_SLOT) == sizeof loaded &&
-        api->save_read(SAVE_SLOT, &loaded, sizeof loaded) == sizeof loaded &&
-        loaded.tag == SAVE_TAG)
-        saved = stored = loaded;
+    if (load_save(api, SAVE_FILE, &loaded, sizeof loaded)) saved = stored = loaded;
 }
 
 /* Called when a game ends or is left, not after every move. */
 static void store_best(AppAPI *api) {
     if (saved.best <= stored.best) return;
     saved.tag = SAVE_TAG;
-    if (api->save_write(SAVE_SLOT, &saved, sizeof saved) == 0) stored = saved;
+    if (store_save(api, SAVE_FILE, &saved, sizeof saved) == 0) stored = saved;
 }
 
 static const u16 tile_bg[13] = {
