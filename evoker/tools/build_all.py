@@ -188,6 +188,8 @@ def build_app_loader(out, defines=()):
 def build_app(app):
     """Compile one bundled app and return its .evapp file."""
     name = app['name']
+    if (ROOT / 'apps' / name / 'Makefile').exists():
+        return build_project(name)
     src = ROOT / 'apps' / name / f'{name}.c'
     if not src.exists():
         raise SystemExit(f'missing source for selected app {name}: {src}')
@@ -573,14 +575,14 @@ def build_core(launcher_size):
     return bytes(core)
 
 
-def build_doom():
-    """Build the Doom project and return its .evapp file."""
-    project = ROOT / 'apps/doom'
+def build_project(name):
+    """Build an app that has its own Makefile and return its .evapp file."""
+    project = ROOT / 'apps' / name
     result = subprocess.run(['make', '-C', str(project), '-s', f'CC={CC}'],
                             capture_output=True, text=True)
     if result.returncode:
-        raise SystemExit(f'Doom build failed:\n{result.stdout}{result.stderr}')
-    return evopack.validate_app_package((project / 'bin/doom.evapp').read_bytes())
+        raise SystemExit(f'{name} build failed:\n{result.stdout}{result.stderr}')
+    return evopack.validate_app_package((project / 'bin' / f'{name}.evapp').read_bytes())
 
 
 def file_entry(rel, data):
@@ -696,7 +698,7 @@ def main():
     core = build_core(launcher_size)
     alloc = build_alloc_payload().read_bytes()
     print('core', f'{len(core):#x}', 'bytes; alloc payload', len(alloc), 'bytes')
-    doom = build_doom()
+    doom = build_project('doom')
     print('doom', len(doom), 'bytes')
     write_package(args.out, selected, core, alloc, launcher_size, doom, version)
     print('built package for', ', '.join(a['name'] for a in selected))

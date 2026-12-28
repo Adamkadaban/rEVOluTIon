@@ -31,7 +31,7 @@ To update, download the new release and run its installer the same way. The apps
 
 ## Choose your apps
 
-The installer lets you choose which bundled apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md). Doom is off by default because it uses most of the archive: with all ten apps, about 200 KB stays free. If you select it, the installer downloads the shareware game data. To remove an app later, select it in EVOKER and press DEL.
+The installer lets you choose which bundled apps to install. To install a custom app without rebuilding EVOKER, see the [SDK guide](api/README.md). Doom is off by default because it uses most of the archive: with all eleven apps, about 150 KB stays free. If you select it, the installer downloads the shareware game data. The Game Boy emulator comes without games: [add your own ROMs](apps/gameboy/README.md) with `--game`. To remove an app later, select it in EVOKER and press DEL.
 
 ## Build from source
 

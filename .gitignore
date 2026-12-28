@@ -13,3 +13,5 @@ tests/libc/__pycache__/
 /build/
 apps/doom/build/
 apps/doom/bin/
+apps/gameboy/build/
+apps/gameboy/bin/

@@ -218,7 +218,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_first_choices(self):
         package = evopack.load_package(REPO / "jailbreak")
-        for setup, expected in ((None, 9), (b"version 1.2", 9), (evopack.SETUP_MARK.encode(), 1)):
+        for setup, expected in ((None, 10), (b"version 1.2", 10), (evopack.SETUP_MARK.encode(), 1)):
             files = {"evosetup": setup, "evoa": b"", "snake": b"EVAP"} if setup else {}
             with self.subTest(setup=setup), \
                     mock.patch.object(install, "evo_usb", FakeCalculator(files).client()):
