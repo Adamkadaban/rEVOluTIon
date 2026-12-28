@@ -1,5 +1,5 @@
 /* Host tests for evoker/launcher/launcher.c with a small fake archive.
- * With arguments (.evapp files, or NAME=SIZE for other files) it saves screenshots
+ * With arguments (.evapp files, or NAME=SIZE[:MAGIC[:TITLE]] for other files) it saves screenshots
  * of the launcher showing those files to the directory in $SHOTS. */
 #define _GNU_SOURCE
 #include <setjmp.h>
@@ -238,6 +238,11 @@ static void screenshots(int argc, char **argv)
             u32 size = (u32)atoi(end + 1);
             add(name, size < 4000 ? PYTHON_FILE : 0, size < 4000 ? sizeof PYTHON_FILE : size);
             archive[entries - 1].size = size;
+            char *magic = strchr(end, ':');
+            if (magic) {
+                memcpy(archive[entries - 1].data, magic + 1, 4);
+                if (magic[5]) strcpy((char *)archive[entries - 1].data + (magic[2] == 'G' ? ROM_TITLE : 4), magic + 6);
+            }
             continue;
         }
         FILE *f = fopen(argv[i], "rb");
@@ -255,7 +260,9 @@ static void screenshots(int argc, char **argv)
     PRESS(K_DEL); save("03-delete");
     PRESS(K_RIGHT); save("04-end");
     PRESS(K_F2, K_UP); save("05-files");
-    PRESS(K_F2, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN); save("06-python");
+    PRESS(K_F2, K_DOWN, K_DOWN, K_DOWN, K_DOWN); save("05a-files-game");
+    PRESS(K_F2, K_RIGHT, K_DOWN); save("06-python");
+    PRESS(K_F2, K_LEFT, K_LEFT);
     PRESS(K_F2, K_DEL); save("07-delete-file");
     PRESS(K_F3, K_UP); save("08-setup");
     PRESS(K_F3, K_DOWN); save("09-clock");
@@ -315,7 +322,7 @@ int main(int argc, char **argv)
     PRESS(HOLD, K_DOWN); CHECK(selected[APPS] == 3);
 
     /* Deleting asks first, and takes the app's data files along and nothing else. */
-    PRESS(36, 36, K_DEL); CHECK(SEES("DELETE APP?") && SEES("OTHER will be") && selected[APPS] == 2);
+    PRESS(36, 36, K_DEL); CHECK(SEES("DELETE APP?") && SEES("OTHER||Frees") && selected[APPS] == 2);
     PRESS(36, K_DEL); CHECK(SEES("ONE and 2 data"));
     PRESS(K_DEL, K_CLEAR); CHECK(selected[APPS] == 1 && entry("A2") && !cleaned && SEES("Run"));
     PRESS(K_DEL, K_DOWN, K_DEL, K_ENTER);
@@ -331,7 +338,7 @@ int main(int argc, char **argv)
     CHECK(file_count == 3 && !strcmp(files[0].name, "BIG") && !strcmp(files[2].name, "ZED"));
     CHECK(SEES("3.0 MB") && SEES("ZED") && !SEES("EVOSETUP") && !SEES("PY2RAM") && !SEES("EVOA"));
     PRESS(K_F2, K_DOWN); CHECK(SEES("USED BY|ONE"));
-    PRESS(K_F2, K_DEL); CHECK(SEES("ONE needs it."));
+    PRESS(K_F2, K_DEL); CHECK(SEES("ONE uses it."));
     PRESS(K_F2, K_DEL, K_ENTER);
     CHECK(!entry("NOTES") && entry("A1") && entry("BIG") && cleaned == 1 && file_count == 2);
 
@@ -349,9 +356,35 @@ int main(int argc, char **argv)
     fresh();
     for (int i = 0; i < 20; i++) add((const char[]){ 'F', (char)('A' + i), 0 }, 0, 9);
     scan();
-    PRESS(K_F2, K_DOWN, K_RIGHT); CHECK(selected[FILES] == 9 && top[FILES] == 8);
-    PRESS(K_F2, K_RIGHT, K_RIGHT); CHECK(selected[FILES] == 19 && top[FILES] == 12);
-    PRESS(K_F2, K_LEFT, K_LEFT, K_LEFT); CHECK(selected[FILES] == 0 && top[FILES] == 0);
+    PRESS(K_F2, K_DOWN, K_RIGHT); CHECK(selected[FILES] == 8 && top[FILES] == 7);
+    PRESS(K_F2, K_RIGHT, K_RIGHT); CHECK(selected[FILES] == 19 && top[FILES] == 13);
+    PRESS(K_F2, K_LEFT, K_LEFT, K_LEFT, K_LEFT); CHECK(selected[FILES] == 0 && top[FILES] == 0);
+
+    /* Files are grouped by type. Saves show what they belong to. */
+    static u8 rom[80] = "EGB1", part[16] = "EGB2", memory_save[40] = "EGBS", doom[40] = "EVS1E1M1";
+    memcpy(rom + ROM_TITLE, "POKEMON", 7);
+    fresh(); add_app("A1", "GAME BOY", "GB"); add_app("A2", "DOOM", "DOOM");
+    add("GBXA", rom, 80); add("GBXB", part, 16); add("GBXS", memory_save, 40); add("GBQS", memory_save, 40);
+    add("DOOMS0", doom, 40); add("AAA", 0, 9); add("HI", "\x13\1\0\0\x9A\2\0\0\2\0\0\0HI\0\3\1\0\2", 19); scan();
+    PRESS(K_F2);
+    CHECK(SEES("SAVES|DOOMS0|GBQS|GBXS|GAME DATA|GBXA|GBXB|") && SEES("E1M1|Saved game|"));
+    PRESS(K_F2, K_DOWN); CHECK(SEES("Saved game|USED BY|GAME BOY"));
+    PRESS(K_F2, K_DOWN, K_DEL); CHECK(SEES("GBXS|Saved game|POKEMON|") && !SEES("uses it"));
+    PRESS(K_F2, K_DOWN, K_DOWN); CHECK(SEES("POKEMON|Game Boy ROM|"));
+    PRESS(K_F2, K_DOWN, K_DOWN); CHECK(SEES("OTHER|AAA|PYTHON|HI|") && SEES("Python|program|"));
+    PRESS(K_F1, K_DOWN, K_DEL); CHECK(SEES("Includes"));
+    /* Every file is on some page, in both directions. */
+    for (int back = 0; back < 2; back++) {
+        int seen[7] = { 0 };
+        if (!back) selected[FILES] = top[FILES] = 0;
+        PRESS(K_F2);
+        for (int turn = 0; turn < 7; turn++) {
+            for (int i = 0; i < 7; i++) { char row[12]; snprintf(row, sizeof row, "|%s|", files[i].name); seen[i] |= SEES(row); }
+            if (back) PRESS(K_F2, K_LEFT); else PRESS(K_F2, K_RIGHT);
+        }
+        for (int i = 0; i < 7; i++) CHECK(seen[i]);
+        CHECK(selected[FILES] == (back ? 0 : 6));
+    }
 
     /* Damaged titles stay inside their field. */
     fresh(); add_app("A1", "", ""); memset(entry("A1")->data + 12, 'W', 57); scan();

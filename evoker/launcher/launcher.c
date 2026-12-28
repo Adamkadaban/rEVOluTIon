@@ -32,14 +32,15 @@ typedef char app_size_check[sizeof(App) == LAYOUT_CATALOG_ENTRY_SIZE ? 1 : -1];
 
 enum {
     BAR_H = 24, TABS_Y = 224,
-    ROW_H = 25, VISIBLE = 8,
+    ROW_H = 25, VISIBLE = 8, GROUP_H = 15,
     LIST_W = 204, PANE_X = LIST_W + 9, PANE_W = 320 - PANE_X - 7,
     REPEAT_DELAY_MS = 400, REPEAT_MS = 80,
     MAX_FILES = 64,
 };
+enum { ROM_TITLE = 32 };                 /* in the first ROM file, see apps/gameboy/src/app.h */
 enum { APPS, FILES, SETUP, TABS };
 enum { THEME, CLOCK, SET_TIME, ABOUT, UNINSTALL, SETTINGS };
-enum { APP_DATA, PYTHON, APPVAR };
+enum { SAVE, GAME, APP_DATA, PYTHON, APPVAR };     /* groups in FILES, in this order */
 
 #define RGB(c) (u16)(((c) >> 8 & 0xF800) | ((c) >> 5 & 0x07E0) | ((c) >> 3 & 0x001F))
 #define WARN RGB(0xC62F2F)
@@ -66,7 +67,16 @@ static const Theme THEMES[] = {
 enum { THEME_COUNT = sizeof THEMES / sizeof *THEMES };
 
 typedef struct { u32 magic; u8 theme, clock24, pad[2]; } Options;
-typedef struct { char name[9]; u8 kind; u32 size; const App *owner; } File;
+typedef struct { char name[9]; u8 kind; u32 size; const App *owner; const char *type; } File;
+
+/* Files of the bundled apps, by their first four bytes. */
+static const struct { char magic[5]; u8 kind; char type[16]; } TYPES[] = {
+    { "EGBS", SAVE, "Saved game" }, { "EGBZ", SAVE, "Save state" },
+    { "EVS1", SAVE, "Saved game" }, { "CEC\1", SAVE, "Saved game" },
+    { "BLCK", SAVE, "High scores" }, { "2048", SAVE, "High score" }, { "NAKE", SAVE, "High score" },
+    { "EGB1", GAME, "Game Boy ROM" }, { "EGB2", GAME, "Game Boy ROM" }, { "EWD1", GAME, "Doom data" },
+    { "EGBC", APP_DATA, "Settings" },
+};
 
 static AppAPI *api;
 static const Theme *ui;
@@ -204,6 +214,42 @@ static int kind_of(const u8 *data, u32 size)
     return at + 2 <= size && !data[at] && (data[at + 1] == 1 || data[at + 1] == 2) ? PYTHON : APPVAR;
 }
 
+static void set_type(File *f, const u8 *data)
+{
+    f->kind = (u8)kind_of(data, f->size);
+    f->type = f->kind == PYTHON ? "Python program" : f->kind == APPVAR ? "AppVar" : "App data";
+    if (f->kind != APP_DATA || f->size < 4) return;
+    for (u32 i = 0; i < sizeof TYPES / sizeof *TYPES; i++) {
+        int n = 0;
+        while (n < 4 && data[n] == (u8)TYPES[i].magic[n]) n++;
+        if (n < 4) continue;
+        f->kind = TYPES[i].kind;
+        f->type = TYPES[i].type;
+    }
+}
+
+/* What the user called it: the description of a Doom save, or the title of a Game
+ * Boy game, which is in its first ROM file. Empty if there is none. */
+static void file_title(const File *f, char *out)
+{
+    u32 size;
+    const char *data = api->file_find(f->name, &size), *from = 0;
+    int n = 0;
+    out[0] = 0;
+    if (!data || size < 4) return;
+    if (starts_with(data, "EVS1") && size >= 28) {
+        from = data + 4;
+    } else if (starts_with(data, "EGB") && data[3] != 'C') {
+        char name[9];
+        char *end = put(name, f->name);
+        end[-1] = 'A';
+        data = api->file_find(name, &size);
+        if (data && size >= ROM_TITLE + 24 && starts_with(data, "EGB1")) from = data + ROM_TITLE;
+    }
+    for (; from && n < 23 && from[n] >= ' ' && from[n] <= '~'; n++) out[n] = from[n];
+    out[n] = 0;
+}
+
 /* The app that a data file belongs to: the one with the longest prefix that fits.
  * If two claim it, neither has it. Python programs and AppVars belong to the user,
  * whatever their name. */
@@ -235,28 +281,36 @@ static void list_files(void)
     file_count = 0;
     while (file_count < MAX_FILES && (data = api->file_next(&cursor, name, &size)) != 0) {
         if (is_app(data, size) || is_hidden(name)) continue;
+        File f;
+        put(f.name, name);
+        f.size = size;
+        f.owner = owner(name, data, size);
+        set_type(&f, data);
         int at = file_count++;
-        for (; at && before(name, files[at - 1].name); at--) files[at] = files[at - 1];
-        put(files[at].name, name);
-        files[at].size = size;
-        files[at].kind = (u8)kind_of(data, size);
-        files[at].owner = owner(name, data, size);
+        for (; at && (f.kind < files[at - 1].kind ||
+                      (f.kind == files[at - 1].kind && before(name, files[at - 1].name))); at--)
+            files[at] = files[at - 1];
+        files[at] = f;
     }
 }
 
 /* Add up an app's own file and its data files, and with `remove` delete them. */
-static u32 app_files(const App *a, u32 *data_size, int *data_count, int remove)
+static u32 app_files(const App *a, u32 *data_size, int *data_count, int *saves, int remove)
 {
     char name[9];
     u32 cursor = 0, size, own = 0;
     const void *data;
     *data_size = 0;
-    *data_count = 0;
+    *data_count = *saves = 0;
     while ((data = api->file_next(&cursor, name, &size)) != 0) {
         if ((u32)(unsigned long)data == a->package) own = size;
-        else if (!is_app(data, size) && !is_hidden(name) && owner(name, data, size) == a)
+        else if (!is_app(data, size) && !is_hidden(name) && owner(name, data, size) == a) {
+            File f;
+            f.size = size;
+            set_type(&f, data);
+            *saves += f.kind == SAVE;
             *data_size += size, ++*data_count;
-        else continue;
+        } else continue;
         if (remove) api->file_delete(name);
     }
     return own;
@@ -365,13 +419,63 @@ static void draw_tabs(void)
     text_right(312, TABS_Y + 4, text, ui->bar_text);
 }
 
+static int new_group(int i, int first)
+{
+    return tab == FILES && (i == first || files[i].kind != files[i - 1].kind);
+}
+
+static int rows_height(int first, int last)
+{
+    int height = 0;
+    for (int i = first; i <= last; i++) height += ROW_H + (new_group(i, first) ? GROUP_H : 0);
+    return height;
+}
+
+/* Keep the selection on screen, and no space below the last row. */
+static void scroll(int count)
+{
+    int *current = &selected[tab], *first = &top[tab];
+    if (*current >= count) *current = count ? count - 1 : 0;
+    if (*first >= count) *first = count ? count - 1 : 0;
+    if (*first < 0) *first = 0;
+    if (*current < *first) *first = *current;
+    while (rows_height(*first, *current) > TABS_Y - BAR_H) ++*first;
+    while (*first && rows_height(*first - 1, count - 1) <= TABS_Y - BAR_H) --*first;
+}
+
+/* Move by what fits on the screen, so that no row is skipped. */
+static void turn_page(int forward, int count)
+{
+    int *current = &selected[tab], *first = &top[tab], from = *first;
+    if (!count) return;
+    if (forward) {
+        while (*first < count && rows_height(from, *first) <= TABS_Y - BAR_H) ++*first;
+        if (*first == count) *current = count - 1;
+    } else {
+        while (*first && rows_height(*first - 1, from - 1) <= TABS_Y - BAR_H) --*first;
+        if (!from) *current = 0;
+    }
+    if (*first == from || *first == count) return;
+    *current += *first - from;
+    if (*current >= count) *current = count - 1;
+    while (rows_height(*first, *current) > TABS_Y - BAR_H) --*current;
+}
+
 static void draw_rows(void)
 {
+    static const char GROUPS[][10] = { "SAVES", "GAME DATA", "OTHER", "PYTHON", "APPVARS" };
     static const char LABELS[SETTINGS][10] = { "THEME", "CLOCK", "SET TIME", "ABOUT", "UNINSTALL" };
-    int count = count_of(tab), current = selected[tab], first = top[tab];
+    int count = count_of(tab), current = selected[tab], first = top[tab], y = BAR_H, i;
     fill(0, BAR_H, LIST_W, TABS_Y - BAR_H, ui->page);
-    for (int i = first; i < count && i < first + VISIBLE; i++) {
-        int y = BAR_H + (i - first) * ROW_H, chosen = i == current;
+    for (i = first; i < count && rows_height(first, i) <= TABS_Y - BAR_H; i++, y += ROW_H) {
+        int chosen = i == current;
+        if (new_group(i, first)) {
+            const char *name = GROUPS[files[i].kind];
+            int x = 14 + (int)api->text_width(name, 1);
+            api->draw_text(10, y + 5, name, ui->key, 1);
+            fill(x, y + 8, LIST_W - 10 - x, 1, ui->rule);
+            y += GROUP_H;
+        }
         u16 color = chosen ? 0xFFFF : ui->text;
         if (chosen) {
             fill(0, y, LIST_W, ROW_H, ui->select);
@@ -388,10 +492,11 @@ static void draw_rows(void)
             api->draw_text(12, y + 4, LABELS[i], color, 2);
         }
     }
-    if (count > VISIBLE) {
-        int height = TABS_Y - BAR_H, thumb = height * VISIBLE / count;
+    if (i - first < count) {
+        int height = TABS_Y - BAR_H, end = BAR_H + height * i / count;
+        y = BAR_H + height * first / count;
         fill(LIST_W - 3, BAR_H, 3, height, ui->rule);
-        fill(LIST_W - 3, BAR_H + (height - thumb) * first / (count - VISIBLE), 3, thumb, ui->accent);
+        fill(LIST_W - 3, y, 3, end - y, ui->accent);
     }
 }
 
@@ -423,13 +528,13 @@ static void draw_question(const char *title, const char *text, const char *key, 
 
 static void draw_app(const App *a)
 {
-    char text[96];
-    int count;
-    u32 data, own = app_files(a, &data, &count, 0);
+    char text[128];
+    int count, saves;
+    u32 data, own = app_files(a, &data, &count, &saves, 0);
     if (asking) {
         char *end = put(text, a->title);
         if (count) end = put(put_number(put(end, " and "), (u32)count), count > 1 ? " data files" : " data file");
-        end = put_size(put(end, " will be deleted.\n\nFrees "), own + data);
+        end = put_size(put(end, saves ? "\n\nIncludes saves.\n\nFrees " : "\n\nFrees "), own + data);
         put(end, "\n\nThis cannot be undone.");
         draw_question("DELETE APP?", text, "ENTER", "Delete");
         return;
@@ -454,11 +559,13 @@ static void draw_app(const App *a)
 
 static void draw_file(const File *f)
 {
-    char text[96];
+    char text[128], title[24];
     const App *a = f->owner;
+    file_title(f, title);
     if (asking) {
-        char *end = put(put(text, f->name), " will be deleted.");
-        if (a) end = put(put(put(end, "\n\n"), a->title), " needs it.");
+        char *end = put(put(put(text, f->name), "\n"), f->type);
+        if (title[0]) end = put(put(end, "\n"), title);
+        if (a && f->kind != SAVE) end = put(put(put(end, "\n\n"), a->title), " uses it.");
         end = put_size(put(end, "\n\nFrees "), f->size);
         put(end, "\n\nThis cannot be undone.");
         draw_question("DELETE FILE?", text, "ENTER", "Delete");
@@ -468,11 +575,12 @@ static void draw_file(const File *f)
     api->draw_text(PANE_X + 42, BAR_H + 15, "SIZE", ui->muted, 1);
     put_size(text, f->size);
     api->draw_text(PANE_X + 42, BAR_H + 27, text, ui->text, 1);
-    int y = paragraph(BAR_H + 54, f->kind == PYTHON ? "Python program" :
-                      f->kind == APPVAR ? "AppVar" : "App data", ui->text);
+    int y = BAR_H + 54;
+    if (title[0]) y = paragraph(y, title, ui->text);
+    y = paragraph(y, f->type, title[0] ? ui->muted : ui->text);
     if (a) {
         api->draw_text(PANE_X, y + 8, "USED BY", ui->muted, 1);
-        api->draw_text(PANE_X, y + 20, a->title, ui->text, 1);
+        paragraph(y + 20, a->title, ui->text);
     }
     draw_key(194, "DEL", "Delete");
     draw_key(208, "CLEAR", "Back");
@@ -515,10 +623,10 @@ static void draw_setting(int row)
         draw_key(y + 24, "A-Z", "Jump");
         paragraph(y + 46, "Build apps with the EVO SDK.", ui->muted);
     } else if (asking) {
-        draw_question("UNINSTALL?", "Deletes EVOKER, its apps, and app data. Other files stay.\n\n"
+        draw_question("UNINSTALL?", "Deletes EVOKER, its apps, saves, and app data. Python files stay.\n\n"
                       "This cannot be undone.", "DEL", "Delete");
     } else {
-        paragraph(BAR_H + 12, "Deletes EVOKER, its apps, and app data. Python programs and other files stay.\n\n"
+        paragraph(BAR_H + 12, "Deletes EVOKER, its apps, saves, and app data. Python programs and other files stay.\n\n"
                   "Reboot afterwards to restore the stock home screen.", ui->text);
         draw_key(208, "ENTER", "Next");
     }
@@ -526,13 +634,9 @@ static void draw_setting(int row)
 
 static void draw(void)
 {
-    int count = count_of(tab), *current = &selected[tab], *first = &top[tab];
+    int count = count_of(tab), *current = &selected[tab];
     ui = &THEMES[options.theme];
-    if (*current >= count) *current = count ? count - 1 : 0;
-    if (*first > count - VISIBLE) *first = count > VISIBLE ? count - VISIBLE : 0;
-    if (*first < 0) *first = 0;
-    if (*current < *first) *first = *current;
-    if (*current >= *first + VISIBLE) *first = *current - VISIBLE + 1;
+    scroll(count);
     draw_bar();
     draw_rows();
     fill(LIST_W, BAR_H, 320 - LIST_W, TABS_Y - BAR_H, count ? ui->pane : ui->page);
@@ -624,8 +728,8 @@ static void change_setting(int step)
 static void delete_selected(void)
 {
     u32 size;
-    int count;
-    if (tab == APPS) app_files(app(selected[tab]), &size, &count, 1);
+    int count, saves;
+    if (tab == APPS) app_files(app(selected[tab]), &size, &count, &saves, 1);
     else api->file_delete(files[selected[tab]].name);
     clean_up();
 }
@@ -634,8 +738,8 @@ static void delete_selected(void)
 static void uninstall(void)
 {
     u32 size;
-    int count;
-    for (int i = 0; i < count_of(APPS); i++) app_files(app(i), &size, &count, 1);
+    int count, saves;
+    for (int i = 0; i < count_of(APPS); i++) app_files(app(i), &size, &count, &saves, 1);
     clean_up();
     api->uninstall();
 }
@@ -695,17 +799,11 @@ __attribute__((section(".text.entry"))) int app_main(AppAPI *table)
             break;
         case K_LEFT:
             if (tab == SETUP) change_setting(-1);
-            else {
-                *current = *current > VISIBLE ? *current - VISIBLE : 0;
-                top[tab] -= VISIBLE;
-            }
+            else turn_page(0, count);
             break;
         case K_RIGHT:
             if (tab == SETUP) change_setting(1);
-            else if (count) {
-                *current = *current + VISIBLE < count ? *current + VISIBLE : count - 1;
-                top[tab] += VISIBLE;
-            }
+            else turn_page(1, count);
             break;
         case K_DEL:
             asking = tab != SETUP && count;
