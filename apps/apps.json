@@ -4,6 +4,7 @@
   {"name": "chess", "title": "CHESS", "desc": "Chess vs CPU"},
   {"name": "connect4", "title": "CONNECT 4", "desc": "Four in a row"},
   {"name": "fractals", "title": "FRACTALS", "desc": "Mandelbrot explorer"},
+  {"name": "gameboy", "title": "GAME BOY", "desc": "Game Boy emulator"},
   {"name": "life", "title": "LIFE", "desc": "Conway's Life"},
   {"name": "mines", "title": "MINES", "desc": "Minesweeper"},
   {"name": "pong", "title": "PONG", "desc": "Paddle duel vs CPU"},

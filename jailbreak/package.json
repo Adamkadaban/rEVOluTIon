@@ -72,6 +72,14 @@
       "size": 3276
     },
     {
+      "id": "gameboy",
+      "title": "GAME BOY",
+      "desc": "Game Boy emulator",
+      "file": "apps/gameboy.evapp",
+      "sha256": "5c67913b9b544ee0d0f77b5d86a581357a4345862e89a0fd76fd01276d6166e2",
+      "size": 40132
+    },
+    {
       "id": "life",
       "title": "LIFE",
       "desc": "Conway's Life",

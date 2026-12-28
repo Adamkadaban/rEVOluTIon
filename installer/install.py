@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -120,6 +121,7 @@ LARGEST_SCRIPT = 0x10000         # no Python file is this large
 STORE_TIMEOUT_MS = 30_000
 DEFRAG_TIMEOUT_S = 600
 
+GAMEBOY_APP = "gameboy"
 DOOM_APP = "doom"
 DOOM_FILES = ["doom" + c for c in "abcdefgh"]
 DOOM_SAVES = ["dooms" + c for c in "012345"]
@@ -962,11 +964,52 @@ def install_data_files(specs: list[str], ui: Progress) -> None:
     store_files(files, ui)
 
 
-def _load_mkwad():
-    spec = importlib.util.spec_from_file_location("mkwad", ROOT / "apps/doom/mkwad.py")
+def _load_converter(path: str):
+    spec = importlib.util.spec_from_file_location(Path(path).stem, ROOT / path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_mkwad():
+    return _load_converter("apps/doom/mkwad.py")
+
+
+def install_game(rom: str, title: str | None, ui: Progress) -> None:
+    """Store a ROM for the Game Boy app, and the app if it is missing. Saves stay."""
+    _need_new_evoker()
+    if "evosetup" not in _archive_files():
+        raise InstallError("EVOKER is not installed. Run the installer without options first")
+    mkrom = _load_converter("apps/gameboy/mkrom.py")
+    try:
+        data = mkrom.read_rom(rom)
+        files = mkrom.convert(data, title)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        raise InstallError(f"could not convert {rom}: {exc}") from exc
+    if GAMEBOY_APP not in _archive_files():
+        install_app(str(JAILBREAK / "apps/gameboy.evapp"), None, None, None, GAMEBOY_APP, ui)
+    # The first part goes last: the app lists a game once that is there.
+    store_files({name.lower(): files[name] for name in sorted(files, reverse=True)}, ui)
+
+
+def remove_game(rom: str, ui: Progress) -> None:
+    mkrom = _load_converter("apps/gameboy/mkrom.py")
+    try:
+        start = mkrom.game_id(mkrom.read_rom(rom)).lower()
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        raise InstallError(f"could not read {rom}: {exc}") from exc
+    names = [name for name in _archive_files() if name.startswith(start) and len(name) == len(start) + 1]
+    if not names:
+        raise InstallError("this game is not on the calculator")
+    # The OS lists files that apps made only after a restart.
+    hidden = not any(name[-1] in "styz" for name in names)
+    ui.begin("Removing the game...")
+    for name in names:
+        delete_archive_name(_name_tokens(name))
+    if set(names) & set(_archive_files()):
+        raise InstallError("could not delete all of its files")
+    ui.done("Removed the game" + (". Saves made since the last restart are still there: restart "
+            "the calculator and run this again" if hidden else " and its saves"))
 
 
 def download_wad(ui: Progress) -> bytes:
@@ -1081,9 +1124,15 @@ def main(argv=None) -> int:
                         help="install only Doom; downloads the shareware DOOM1.WAD unless you give one")
     parser.add_argument("--remove-doom", action="store_true",
                         help="delete Doom, its data and its saved games")
+    parser.add_argument("--game", metavar="ROM",
+                        help="install a Game Boy game (.gb, .gbc or .zip); --title sets its name")
+    parser.add_argument("--remove-game", metavar="ROM",
+                        help="delete a game and its saves")
     args = parser.parse_args(argv)
-    if sum(map(bool, (args.app or args.file, args.doom is not None, args.remove_doom))) > 1:
-        parser.error("--doom and --remove-doom cannot be combined with other actions")
+    if sum(map(bool, (args.app or args.file, args.doom is not None, args.remove_doom,
+                      args.game, args.remove_game))) > 1:
+        parser.error("--doom, --remove-doom, --game and --remove-game cannot be combined "
+                     "with other actions")
     try:
         init_usb_client()
     except Exception as exc:
@@ -1130,11 +1179,13 @@ def main(argv=None) -> int:
     DEVICE_OS = pkg
     if not interactive:
         print(f"Detected OS {pkg}: supported.\n")
-    if args.app or args.file or args.doom is not None or args.remove_doom:
+    removing = args.remove_doom or args.remove_game
+    if args.app or args.file or args.doom is not None or args.game or removing:
         if interactive:
             hide_cursor()
             clear_screen()
-            subtitle = "Removing Doom" if args.remove_doom else "Installing app"
+            subtitle = "Removing Doom" if args.remove_doom else "Removing game" if removing \
+                else "Installing game" if args.game else "Installing app"
             sys.stdout.write("\n".join(page_header(subtitle) + [
                 f"  Detected OS {pkg}: " + green("supported"),
                 "",
@@ -1146,6 +1197,10 @@ def main(argv=None) -> int:
                 remove_doom(ui)
             elif args.doom is not None:
                 install_doom(args.doom, ui)
+            elif args.game:
+                install_game(args.game, args.title, ui)
+            elif args.remove_game:
+                remove_game(args.remove_game, ui)
             if args.file:
                 install_data_files(args.file, ui)
             if args.app:
@@ -1161,7 +1216,7 @@ def main(argv=None) -> int:
             else:
                 print(f"Install failed: {exc}")
             return 1
-        if args.remove_doom:
+        if removing:
             show_cursor()
             return 0
         if interactive:

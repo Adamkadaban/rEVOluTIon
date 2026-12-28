@@ -20,7 +20,7 @@ To use your own copy of the WAD file:
     python3 installer/install.py --doom path/to/DOOM1.WAD
 
 The installer converts the WAD file and stores about 2.6 MB in the archive. On an
-empty calculator with all the other apps, that leaves about 200 KB.
+empty calculator with all the other apps, that leaves about 150 KB.
 Installing again keeps your saved games. To delete Doom, its data and its saved
 games:
 
