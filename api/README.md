@@ -184,8 +184,15 @@ deletes one, `api->file_next` iterates over all files, and `api->file_space()`
 returns the largest single file size that fits (up to 1 MB). `file_write` never
 triggers garbage collection (since the running app lives in the archive) and
 returns `-2` if the archive is full; overwritten files occupy space until EVOKER
-reclaims it on exit when space runs low. For small saves, the four 256-byte
-slots in `api->save_read` and `api->save_write` are simpler.
+reclaims it on exit when space runs low.
+
+Use files for saves and scores. A computer can read them once the app has exited, and
+the installer's `--backup` copies them. The four 256-byte slots of `api->save_read` and
+`api->save_write` are shared by all apps and cannot be copied.
+
+EVOKER writes 16 bytes (`EVF1`, then zeros) before the contents of a file and skips
+them when an app reads it. A computer that reads the file sees them. Files sent from a
+computer do not need them.
 
 Store files from a computer with `FILES` and `make install`, or directly. `.8xv`
 AppVar files work as well:

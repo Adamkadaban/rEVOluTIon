@@ -2,6 +2,7 @@
 #include "evo_api.h"
 #include "evo_keys.h"
 #include "evo_lib.h"
+#include "../save.h"
 
 enum {
     COLS = 10,
@@ -390,8 +391,8 @@ static void join_number(char *out, const char *prefix, u32 v) {
 
 enum { QUIT, RESTART, OVER, RESUME };
 
-#define BLOCKS_SAVE_SLOT 0
 #define BLOCKS_SAVE_TAG 0x4b434c42u
+#define BLOCKS_SAVE "BLOCKSV", 0, BLOCKS_SAVE_TAG       /* file, old slot */
 typedef struct { u32 tag, best, lines; } Save;
 
 typedef struct {
@@ -413,7 +414,7 @@ static void commit(AppAPI *a, State *s) {
     if (s->g.lines > s->saved.lines) { s->saved.lines = s->g.lines; better = 1; }
     if (better) {
         s->saved.tag = BLOCKS_SAVE_TAG;
-        a->save_write(BLOCKS_SAVE_SLOT, &s->saved, sizeof s->saved);
+        store_save(a, BLOCKS_SAVE, &s->saved, sizeof s->saved);
     }
 }
 
@@ -572,12 +573,8 @@ EVO_ENTRY {
     s->saved.tag = BLOCKS_SAVE_TAG;
     s->saved.best = 0;
     s->saved.lines = 0;
-    if (api->save_size(BLOCKS_SAVE_SLOT) == sizeof s->saved) {
-        Save loaded;
-        if (api->save_read(BLOCKS_SAVE_SLOT, &loaded, sizeof loaded) == sizeof loaded &&
-            loaded.tag == BLOCKS_SAVE_TAG)
-            s->saved = loaded;
-    }
+    Save loaded;
+    if (load_save(api, BLOCKS_SAVE, &loaded, sizeof loaded)) s->saved = loaded;
     new_game(&s->g, 1, 1);
     s->g.next = NO_PIECE;
     for (;;) {

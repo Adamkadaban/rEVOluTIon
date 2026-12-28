@@ -199,7 +199,8 @@ def build_app(app):
     icon = src.with_name('icon.png')
     try:
         return evopack.build_app_package(out.read_bytes(), app['title'], app['desc'],
-                                         icon if icon.is_file() else app.get('icon'))
+                                         icon if icon.is_file() else app.get('icon'),
+                                         files=app.get('files'))
     except (OSError, ValueError) as exc:
         raise SystemExit(f'build_app.py produced no valid app for {name}: {exc}') from exc
 
