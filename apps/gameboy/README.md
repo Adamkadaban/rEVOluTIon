@@ -18,9 +18,6 @@ delete a game and its saves:
 
     python3 installer/install.py --remove-game path/to/game.gb
 
-Saves made since the last restart of the calculator are not visible over USB. To delete
-those too, restart it and run the command again.
-
 Deleting GAME BOY in EVOKER also deletes its games and saves.
 
 A game needs free archive space for its ROM, plus some for saves.
@@ -48,6 +45,14 @@ it next time.
 in-game save to the one in the state.
 
 A crash or a removed battery loses everything since the last save.
+
+To copy saves to a computer:
+
+    python3 installer/install.py --backup my-saves
+
+This also writes in-game saves as .sav files for other emulators. Other emulators cannot
+use save states or the position from "Save and quit". --restore my-saves puts the backup
+back on the calculator.
 
 ## Cartridges
 

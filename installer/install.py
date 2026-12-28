@@ -118,9 +118,15 @@ DEVICE_OS = None
 FILE_OVERHEAD = 64
 ARCHIVE_SPARE = 0x10000
 LARGEST_SCRIPT = 0x10000         # no Python file is this large
+LARGEST_SAVE = 0x40000
 STORE_TIMEOUT_MS = 30_000
 DEFRAG_TIMEOUT_S = 600
 
+FILE_MAGIC = b"EVF1"             # evoker/sdk/app_loader.c
+BACKUP_SUFFIX = ".8xpy2"         # what TI's own software calls these files
+# Data that can be installed again: Game Boy ROMs and Doom's WAD.
+INSTALLED_DATA = (b"EGB1", b"EGB2", b"EWD1")
+GAMEBOY_SAVE = re.compile("(gb[0-9a-z]{4})([styz])")
 GAMEBOY_APP = "gameboy"
 DOOM_APP = "doom"
 DOOM_FILES = ["doom" + c for c in "abcdefgh"]
@@ -187,6 +193,18 @@ def _binary_container(data: bytes, tokens: bytes) -> bytes:
     body += b"\xff"
     checksum = evo_usb.evo_checksum(body)
     return body + bytes([checksum >> 8, checksum & 0xFF])
+
+
+def _container_data(container: bytes) -> bytes:
+    """The bytes in such a container."""
+    try:
+        value, end = evo_usb._cbor_decode(container)
+        checksum = evo_usb.evo_checksum(container[:end])
+        if container[end:end + 2] != bytes([checksum >> 8, checksum & 0xFF]):
+            raise ValueError
+        return bytes(value["data"])
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise InstallError("a file in the backup is damaged. No changes were made") from exc
 
 
 def _source_container(name: str, source: str, tokens: bytes | None = None) -> bytes:
@@ -592,17 +610,17 @@ class Progress:
         sys.stdout.flush()
         self.transient = False
 
-    def ask(self, message):
+    def ask(self, message, prompt="Press Enter when done: "):
         show_cursor()
         if self.tty:
             if self.transient:
                 sys.stdout.write("\r\x1b[2K")
             sys.stdout.write("  " + cyan("?") + "  " + message + "\n")
-            sys.stdout.write("  Press Enter when done: ")
+            sys.stdout.write("  " + prompt)
             sys.stdout.flush()
         else:
             print(message, flush=True)
-            sys.stdout.write("Press Enter when done: ")
+            sys.stdout.write(prompt)
             sys.stdout.flush()
         try:
             input()
@@ -642,15 +660,33 @@ def select_apps_cli(apps):
     return [app for i, app in enumerate(apps) if chosen[i]]
 
 
+def _read(request):
+    """Ask the calculator for something, and again if it does not answer."""
+    for _ in range(2):
+        try:
+            return request()
+        except Exception as exc:
+            if "calculator error" in str(exc):
+                raise
+        with contextlib.suppress(Exception):
+            abort_transfer()
+    return request()
+
+
 def _file_data(name: str) -> bytes:
     """Contents of a calculator file."""
     url = f"hh01/get/hh01/xfr/var?name={evo_usb.url_encode_name_bytes(_name_tokens(name))}&type=15"
     try:
-        value, _ = evo_usb._cbor_decode(evo_usb._get_request(url))
+        value, _ = evo_usb._cbor_decode(_read(lambda: evo_usb._get_request(url)))
         return bytes(value["data"])
     except Exception as exc:
         raise InstallError(f"could not read {name.upper()} from the calculator: "
                            f"{_usb_reason(exc)}") from exc
+
+
+def _contents(data: bytes) -> bytes:
+    """A file without the header that EVOKER puts before what an app writes."""
+    return data[16:] if data.startswith(FILE_MAGIC) else data
 
 
 def _is_app_file(name: str) -> bool:
@@ -662,7 +698,7 @@ def _is_doom_file(name: str, size: int) -> bool:
     if name == DOOM_APP:
         return size > LARGEST_SCRIPT or _is_app_file(name)
     magic = DOOM_SAVE_MAGIC if name in DOOM_SAVES else DOOM_DATA_MAGIC
-    return size > LARGEST_SCRIPT or _file_data(name).startswith(magic)
+    return size > LARGEST_SCRIPT or _contents(_file_data(name)).startswith(magic)
 
 
 def _old_evoker() -> bool:
@@ -825,7 +861,7 @@ def _usb_reason(exc: Exception) -> str:
 def _archive_files() -> dict[str, int]:
     """Names and sizes of the calculator's Python-type files."""
     try:
-        entries = evo_usb.list_files()
+        entries = _read(evo_usb.list_files)
     except Exception as exc:
         raise InstallError(f"could not read calculator directory: {_usb_reason(exc)}") from exc
     return {
@@ -1001,15 +1037,129 @@ def remove_game(rom: str, ui: Progress) -> None:
     names = [name for name in _archive_files() if name.startswith(start) and len(name) == len(start) + 1]
     if not names:
         raise InstallError("this game is not on the calculator")
-    # The OS lists files that apps made only after a restart.
-    hidden = not any(name[-1] in "styz" for name in names)
+    saves = any(name[-1] in "styz" for name in names)
     ui.begin("Removing the game...")
     for name in names:
         delete_archive_name(_name_tokens(name))
     if set(names) & set(_archive_files()):
         raise InstallError("could not delete all of its files")
-    ui.done("Removed the game" + (". Saves made since the last restart are still there: restart "
-            "the calculator and run this again" if hidden else " and its saves"))
+    ui.done("Removed the game" + (" and its saves" if saves else ""))
+
+
+def _is_saved_data(name: str, data: bytes) -> bool:
+    """Whether an app wrote this file. Python programs and AppVars start with 0x13."""
+    if name in ("evosetup", "py2ram") or name in EVO_CHUNK_NAMES:
+        return False
+    return not _contents(data).startswith((evopack.APP_MAGIC, *INSTALLED_DATA, b"\x13"))
+
+
+def _game_saves(files: dict[str, bytes]) -> dict[str, bytes]:
+    """Battery saves by game id, from the newer of a game's two files."""
+    newest = {}
+    mkrom = _load_converter("apps/gameboy/mkrom.py")
+    for name, data in files.items():
+        match = GAMEBOY_SAVE.fullmatch(name)
+        save = mkrom.read_save(_contents(data)) if match and match[2] in "st" else None
+        if save and (match[1] not in newest or save[0] > newest[match[1]][0]):
+            newest[match[1]] = save
+    return {game: memory for game, (_, memory) in newest.items()}
+
+
+def backup(folder: str, ui: Progress) -> None:
+    """Copy saves, scores and settings to a folder, and Game Boy saves also as .sav files."""
+    existing = _archive_files()
+    path = Path(folder or time.strftime("evoker-backup-%Y-%m-%d-%H%M%S"))
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        raise InstallError(f"{path} exists already. Choose a new folder")
+    ui.begin("Reading the calculator...")
+    # The large files are games and apps, which take long to read.
+    skip = [name for name, size in existing.items() if size > LARGEST_SAVE or size > LARGEST_SCRIPT
+            and (name in DOOM_FILES or re.fullmatch("gb[0-9a-z]{4}[a-r]", name))]
+    files = {}
+    for name in existing:
+        # Apps cannot write other names, but TI's own files have some.
+        if name not in skip and evopack.is_file_name(name):
+            data = _file_data(name)
+            if _is_saved_data(name, data):
+                files[name] = data
+    missing = "If a save is missing, open its game once in EVOKER and back up again"
+    if not files:
+        raise InstallError(f"there are no saves on the calculator. {missing}")
+    mkrom = _load_converter("apps/gameboy/mkrom.py")
+    saves, unsaved = {}, []
+    for game, memory in _game_saves(files).items():
+        rom = _file_data(game + "a") if game + "a" in existing else b""
+        parts = mkrom.sav_files(rom, memory)
+        if not parts:
+            unsaved.append(game.upper())
+        for title, part in parts.items():
+            title = title or game.upper()
+            saves[title if title not in saves else f"{title} {game.upper()}"] = part
+    # The folder gets its name once everything is in it, so it is never half a backup.
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as unfinished:
+            part = Path(unfinished) / "backup"
+            part.mkdir()
+            for name, data in files.items():
+                container = _binary_container(data, _name_tokens(name))
+                (part / (name.upper() + BACKUP_SUFFIX)).write_bytes(container)
+            for title, data in saves.items():
+                (part / (title + ".sav")).write_bytes(data)
+            if path.exists():
+                path.rmdir()
+            part.rename(path)
+    except OSError as exc:
+        raise InstallError(f"could not write the backup: {exc}") from exc
+    ui.done(f"Saved {len(files)} file{'s' * (len(files) > 1)} to {path.resolve()}")
+    for title in saves:
+        ui.done(f"{title}.sav works in other Game Boy emulators")
+    if unsaved:
+        ui.done(f"No .sav file for {', '.join(unsaved)}: nothing was saved in the game itself yet")
+    print(("  " if ui.tty else "") + missing + ".")
+
+
+def restore(folder: str, ui: Progress) -> None:
+    """Put a backup's files back, and make the games start from them."""
+    _need_new_evoker()
+    files = {}
+    try:
+        paths = sorted(p for p in Path(folder).iterdir() if p.name.lower().endswith(BACKUP_SUFFIX))
+        for path in paths:
+            name = path.name[:-len(BACKUP_SUFFIX)].lower()
+            files[name] = _container_data(path.read_bytes())
+            if not evopack.is_file_name(name) or not _is_saved_data(name, files[name]):
+                raise InstallError(f"{path.name} is not a save from a backup")
+    except OSError as exc:
+        raise InstallError(f"could not read the backup: {exc}") from exc
+    if not files:
+        raise InstallError(f"there is no backup in {folder}")
+    existing = _archive_files()
+    # The app starts from the newest of a game's S, T and Y files, so none may be left
+    # over. It loads Z, the saved state, only when asked.
+    games = {name[:-1] for name in files if GAMEBOY_SAVE.fullmatch(name) and name[-1] != "z"}
+    newer = [name for name in existing if name not in files and
+             GAMEBOY_SAVE.fullmatch(name) and name[-1] != "z" and name[:-1] in games]
+    replaced = [name for name in existing if name in files]
+    if replaced or newer:
+        ui.ask(" ".join(f"{what}: {', '.join(sorted(names)).upper()}." for what, names in
+                        (("Files that will be replaced", replaced),
+                         ("Newer saves that will be deleted", newer)) if names),
+               "Press Enter to continue, or Ctrl+C to cancel: ")
+    again = "Some files may be missing. Run the same --restore again"
+    try:
+        store_files(files, ui)
+        for name in newer:
+            delete_archive_name(_name_tokens(name))
+        if set(newer) & set(_archive_files()):
+            raise InstallError("could not delete the newer saves")
+    except KeyboardInterrupt:
+        raise InstallError(f"cancelled. {again}") from None
+    except InstallError as exc:
+        if "No changes were made" in str(exc):
+            raise
+        raise InstallError(f"{exc}. {again}") from exc
+    ui.done(f"Restored {len(files)} file{'s' * (len(files) > 1)}")
 
 
 def download_wad(ui: Progress) -> bytes:
@@ -1128,11 +1278,14 @@ def main(argv=None) -> int:
                         help="install a Game Boy game (.gb, .gbc or .zip); --title sets its name")
     parser.add_argument("--remove-game", metavar="ROM",
                         help="delete a game and its saves")
+    parser.add_argument("--backup", metavar="FOLDER", nargs="?", const="", default=None,
+                        help="copy saves, scores and settings to a new folder on the computer")
+    parser.add_argument("--restore", metavar="FOLDER", help="put a backup back on the calculator")
     args = parser.parse_args(argv)
-    if sum(map(bool, (args.app or args.file, args.doom is not None, args.remove_doom,
-                      args.game, args.remove_game))) > 1:
-        parser.error("--doom, --remove-doom, --game and --remove-game cannot be combined "
-                     "with other actions")
+    if sum(map(bool, (args.app or args.file, args.doom is not None, args.remove_doom, args.game,
+                      args.remove_game, args.backup is not None, args.restore))) > 1:
+        parser.error("--doom, --remove-doom, --game, --remove-game, --backup and --restore "
+                     "cannot be combined with other actions")
     try:
         init_usb_client()
     except Exception as exc:
@@ -1179,12 +1332,14 @@ def main(argv=None) -> int:
     DEVICE_OS = pkg
     if not interactive:
         print(f"Detected OS {pkg}: supported.\n")
+    saving = args.backup is not None or args.restore
     removing = args.remove_doom or args.remove_game
-    if args.app or args.file or args.doom is not None or args.game or removing:
+    if args.app or args.file or args.doom is not None or args.game or removing or saving:
         if interactive:
             hide_cursor()
             clear_screen()
             subtitle = "Removing Doom" if args.remove_doom else "Removing game" if removing \
+                else "Restoring saves" if args.restore else "Backing up saves" if saving \
                 else "Installing game" if args.game else "Installing app"
             sys.stdout.write("\n".join(page_header(subtitle) + [
                 f"  Detected OS {pkg}: " + green("supported"),
@@ -1201,22 +1356,31 @@ def main(argv=None) -> int:
                 install_game(args.game, args.title, ui)
             elif args.remove_game:
                 remove_game(args.remove_game, ui)
+            elif args.restore:
+                restore(args.restore, ui)
+            elif saving:
+                backup(args.backup, ui)
             if args.file:
                 install_data_files(args.file, ui)
             if args.app:
                 _need_new_evoker()
                 install_app(args.app, args.title, args.desc, args.icon, args.name, ui)
+        except KeyboardInterrupt:
+            show_cursor()
+            print("\nCancelled.")
+            return 130
         except InstallError as exc:
+            failed = "Failed: " if removing or saving else "Install failed: "
             if interactive:
                 show_cursor()
                 if ui.transient:
                     sys.stdout.write("\r\x1b[2K")
-                sys.stdout.write("\n  " + red("Install failed: ") + str(exc) + "\n")
+                sys.stdout.write("\n  " + red(failed) + str(exc) + "\n")
                 sys.stdout.flush()
             else:
-                print(f"Install failed: {exc}")
+                print(failed + str(exc))
             return 1
-        if removing:
+        if removing or saving:
             show_cursor()
             return 0
         if interactive:
