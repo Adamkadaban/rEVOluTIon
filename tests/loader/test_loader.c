@@ -80,15 +80,29 @@ static Record *find(const u16 *key, u32 bytes)
 static u32 live(const char *name) { u16 key[9]; token(key, name); return find(key, 2 * strlen(name)) != 0; }
 
 /* Firmware calls. */
+static u32 small_heap[1024], small_used, small_blocks[64], small_count, small_freed;
 static u32 fw_alloc(u32 type, u32 size)
 {
+    check(type < 4, "moves the resident");
+    if (type == 3 || size < 64) {       /* the OS's list of variables, and its entries */
+        u32 *block = small_heap + small_used;
+        memset(block, 0xCC, size);
+        small_used += (size + 3) / 4;
+        small_blocks[small_count] = (u32)block;
+        return (u32)&small_blocks[small_count++];
+    }
     allocs++;
     if (type != 1 || size > ARENA_SIZE) return 0;
     memset((void *)ARENA, 0xCC, ARENA_SIZE);
     return 0x77;
 }
 static u32 fw_resolve(u32 h) { return h == 0x77 ? ARENA + 4 : 0; }
-static void fw_free(u32 h) { if (h == 0x77) allocs--; }
+static void fw_free(u32 h)
+{
+    if (h == 0x77) { allocs--; return; }
+    small_freed++;
+    check(*(u32 *)h < RESIDENT, "moves the resident");
+}
 static u32 fw_lookup(u32 class, const u16 *key, u32 bytes) { return class == 0x11 ? (u32)find(key, bytes) : 0; }
 static void fw_describe(const Record *r, u32 *info)
 {
@@ -121,7 +135,7 @@ static void list_add(const char *name, int class, int archived)
     u32 n = list_words[0];
     memset(entries[n], 0, sizeof entries[n]);
     u8 *e = (u8 *)entries[n];
-    e[0] = e[1] = class; e[4] = archived; e[9] = strlen(name);
+    e[0] = e[1] = class; e[4] = archived; e[9] = strlen(name); entries[n][3] = 0x535234;
     token((u16 *)(entries[n] + 6), name);
     entry_at[n] = (u32)e; list_words[3 + n] = (u32)&entry_at[n]; list_words[0]++;
 }
@@ -268,6 +282,37 @@ int main(void)
     check(run(0) == 7 && deleted == 2 && events == 214, "deletes files");
     check(!listed("OLD1") && !listed("OLD2") && listed("STAYS") && listed("INRAM") && listed("LIST") && listed("APP"), "list of variables");
     report.hook = 0;
+
+    /* New files get an entry on the OS's list after the app, so that computers see them. */
+    reset_archive(); fresh(); add("APP", copy, app_size); list_words[0] = 0; list_add("APP", 0x11, 1);
+    loader(0, 0, 0, 0); report.hook = save_file;
+    check(run(0) == 0 && events == 214 && listed("SAVE1") && listed("APP") && list_words[0] == 2, "lists a new file");
+    const u8 *raw = (const u8 *)find((u16[]){0xE812, 0xE800, 0xE815, 0xE804, 0xE402}, 10) - (16 + 6 + 8);
+    check(!memcmp((void *)(((u32)raw & ~3u) + 8), "EVF1\0\0\0\0\0\0\0\0\0\0\0\0abcdef", 22), "header of a file");
+    const u8 *e = *(const u8 **)list_words[3];
+    check(e[0] == 0x11 && e[1] == 0x11 && e[4] == 1 && e[8] == 1 && e[9] == 5 && !e[34] && !e[35] && *(const u32 *)(e + 12) == 0x535234, "entry");
+    check(run(0) == 0 && events == 2 && list_words[0] == 2, "lists it once");
+    /* Not EVOKER's own files, nor those that a computer could not list. */
+    add("EVOA", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16); add("PY2RAM", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16);
+    add("BADNAME", "EVS1PHOBOS1\0\0\0\0\0\0", 17); add("SHORT", "123456789", 9);
+    report.hook = 0; run(0);
+    check(list_words[0] == 2 && events == 2, "leaves other files alone");
+    add("TINY", "12345678", 8); run(0);
+    check(list_words[0] == 3 && listed("TINY"), "lists a short file");
+    /* The list grows before it is full. Old lists above the resident stay. */
+    for (int above = 0; above < 2; above++) {
+        u32 *list = above ? (u32 *)HEAP + 256 : list_words;
+        list_data = list_words; list_words[0] = 0; list_add("APP", 0x11, 1); list_add("TINY", 0x11, 1);
+        while (list_words[0] < 30) list_add("FILLER", 0x11, 1);
+        memcpy(list, list_words, sizeof list_words);
+        list_data = list; small_freed = 0; VARIABLES = (u32 *)&list_data;
+        run(0);
+        const u32 *grown = (const u32 *)*VARIABLES;
+        check(grown[0] == 31 && grown[1] == 4 * 45 && grown[2] == 42 && small_freed == !above &&
+              grown[3 + 30] == list_words[3 + 29], "grows the list");
+    }
+    list_data = list_words;
+    VARIABLES = (u32 *)&list_data;
 
     /* The launcher deletes files itself and then asks for the same cleaning up. */
     reset_archive(); fresh(); add("APP", copy, app_size); add("OTHER", copy, app_size); add("OLD1", "x", 1); add("STAYS", "x", 1);

@@ -9,7 +9,8 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
   `key_down.S`: runtime entry, AppAPI wrappers, drawing helpers, archive
   persistence, Protected Storage save slots, and held-key checks.
 - `sdk/app_loader.c`: finds and runs apps in place from the archive, and
-  implements the AppAPI archive file functions.
+  implements the AppAPI archive file functions. When an app exits, it adds new
+  files to the OS's list of variables, so that computers see them.
 - `sdk/resolver.S`: firmware profile selection and OS/board call trampolines.
 - `tools/profiles.py`: per-firmware binding profiles shared by the resident
   and installer tooling.
@@ -31,7 +32,7 @@ Evoker is the native launcher and runtime used by rEVOluTIon.
 The SDK headers, font tables, linker script, standalone app build script, and
 CE-style compatibility layers (`keypadc`, RGB565 `graphx`, `math`, `time`,
 `compression`, minimal C++ headers) are in `api/`. Bundled apps are in `apps/`. `apps/apps.json` is the source manifest
-for app order, titles and descriptions. Icons are `apps/<name>/icon.png`. Doom (`apps/doom`) is a separate
+for app order, titles, descriptions, and the start of the names of their data files (`files`). Icons are `apps/<name>/icon.png`. Doom (`apps/doom`) is a separate
 Makefile project, because it needs a WAD file to install.
 
 ## Rebuild
