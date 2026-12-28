@@ -2,6 +2,10 @@
 #include "evo_api.h"
 #include "evo_lib.h"
 
+#ifndef EVOKER_VERSION
+#define EVOKER_VERSION "unknown"
+#endif
+
 /* Fixed resident offsets (kept in sync with evoker/tools/evopack.py). */
 #define LAYOUT_API_TABLE_OFF 0xF00
 #define LAYOUT_APP_LOADER_OFF 0x1100
@@ -504,8 +508,9 @@ static void draw_setting(int row)
         draw_key(208, "- +", "Minute");
     } else if (row == ABOUT) {
         api->draw_text(PANE_X, BAR_H + 10, "EVOKER", ui->key, 2);
-        api->draw_text(PANE_X, BAR_H + 34, "BY", ui->muted, 1);
-        int y = paragraph(BAR_H + 46, "Adam Hassan\n@adamkadaban", ui->text);
+        int y = paragraph(BAR_H + 28, EVOKER_VERSION, ui->muted);
+        api->draw_text(PANE_X, y + 3, "BY", ui->muted, 1);
+        y = paragraph(y + 15, "Adam Hassan\n@adamkadaban", ui->text);
         draw_arrows(y + 10, "Page");
         draw_key(y + 24, "A-Z", "Jump");
         paragraph(y + 46, "Build apps with the EVO SDK.", ui->muted);

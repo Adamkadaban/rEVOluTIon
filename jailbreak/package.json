@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "version": "v2.2.0",
   "os": [
     "7.0.0.3996",
     "7.1.0.4421",
@@ -7,7 +8,7 @@
   ],
   "core": {
     "file": "core.bin",
-    "sha256": "c1c607ac586134ace996bd55efca377234bcbe6d627383989d5c99ba2e66f8ff",
+    "sha256": "a30fa45b19beda764ad780a4eeca098f487637ebc117e6e9e4f7b002571a589b",
     "size": 38016
   },
   "alloc": {

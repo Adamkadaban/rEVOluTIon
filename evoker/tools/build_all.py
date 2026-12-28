@@ -108,7 +108,32 @@ def run(cmd, cwd=ROOT):
     return r
 
 
-def build_launcher(src, out):
+def release_version(value=None):
+    """Use an explicit version, the nearest reachable release tag, or the packaged one."""
+    if value is not None:
+        if not evopack.is_release_version(value):
+            raise SystemExit(f'invalid version {value!r}: use a tag such as v2.2.0 '
+                             f'(up to {evopack.VERSION_MAX} characters)')
+        return value
+    if (ROOT / '.git').exists():        # an extracted ZIP can be inside another repository
+        try:
+            tag = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'],
+                                 cwd=ROOT, capture_output=True, text=True, check=False)
+            if tag.returncode == 0 and evopack.is_release_version(tag.stdout.strip()):
+                return tag.stdout.strip()
+        except OSError:
+            pass                        # Git is not installed
+    manifest = JAILBREAK / 'package.json'
+    try:
+        packaged = json.loads(manifest.read_text()).get('version')
+    except (OSError, ValueError, AttributeError):
+        packaged = None
+    if evopack.is_release_version(packaged):
+        return packaged
+    raise SystemExit('could not determine the release version: fetch Git tags or use --version v2.2.0')
+
+
+def build_launcher(src, out, version):
     """Compile the launcher as raw position-independent resident code."""
     src_path = str((ROOT / src).resolve())
     out_path = str(Path(out).resolve())
@@ -120,6 +145,7 @@ def build_launcher(src, out):
          '-fno-tree-loop-distribute-patterns', '-fvisibility=hidden',
          '-fno-zero-initialized-in-bss', '-fno-asynchronous-unwind-tables',
          '-fno-unwind-tables', '-fno-common', '-I', str(API), '-I', str(BUILD),
+         f'-DEVOKER_VERSION="{version}"',
          '-c', src_path, '-o', obj])
     script = BUILD / 'launcher.ld'
     script.write_text(LAUNCHER_LD)
@@ -572,8 +598,9 @@ def package_output_dir(out_dir):
     return out
 
 
-def write_package(out_dir, selected, core, alloc, launcher_size, doom=None):
+def write_package(out_dir, selected, core, alloc, launcher_size, doom=None, version=None):
     out = package_output_dir(out_dir)
+    version = release_version(version)
     out.mkdir(parents=True, exist_ok=True)
     for old in list(out.glob('evo*.8xpy2')) + [out / 'installtile.py']:
         if old.is_file():
@@ -621,6 +648,7 @@ def write_package(out_dir, selected, core, alloc, launcher_size, doom=None):
 
     package = {
         'format': evopack.PACKAGE_FORMAT,
+        'version': version,
         'os': list(evopack.SUPPORTED_OS_VERSIONS),
         'core': file_entry('core.bin', core),
         'alloc': file_entry('alloc_payload.bin', alloc),
@@ -645,10 +673,12 @@ def main():
     parser.add_argument('--apps', nargs='+',
                         help='app ids to build (default: all manifest apps); comma or space separated')
     parser.add_argument('--out', default=str(JAILBREAK), help='package output directory')
+    parser.add_argument('--version', help='release tag (default: latest reachable Git tag, or package version)')
     args = parser.parse_args()
     global CC
     selected = parse_selection(args)
     package_output_dir(args.out)
+    version = release_version(args.version)
     CC = find_cc()
     if not CC:
         raise SystemExit(
@@ -658,7 +688,7 @@ def main():
     check_tools(CC)
     BUILD.mkdir(exist_ok=True)
 
-    build_launcher('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'))
+    build_launcher('evoker/launcher/launcher.c', str(BUILD / 'launcher.bin'), version)
     launcher_size = (BUILD / 'launcher.bin').stat().st_size
     print('launcher', launcher_size, 'bytes at', hex(evopack.LAUNCHER_OFF))
     print('app loader', build_app_loader(BUILD / 'app_loader.bin'), 'bytes at',
@@ -668,7 +698,7 @@ def main():
     print('core', f'{len(core):#x}', 'bytes; alloc payload', len(alloc), 'bytes')
     doom = build_doom()
     print('doom', len(doom), 'bytes')
-    write_package(args.out, selected, core, alloc, launcher_size, doom)
+    write_package(args.out, selected, core, alloc, launcher_size, doom, version)
     print('built package for', ', '.join(a['name'] for a in selected))
 
 

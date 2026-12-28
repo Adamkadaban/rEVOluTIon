@@ -33,6 +33,7 @@ ROOT = TOOLS.parents[1]
 PACKAGE_FORMAT = 2
 SUPPORTED_OS = "7.0.0.3996"
 SUPPORTED_OS_VERSIONS = profiles.SUPPORTED_OS_VERSIONS
+VERSION_MAX = 15
 CATALOG_CAPACITY = 32              # most apps the launcher lists
 CHUNK_SIZE = 16000
 SETUP_MARK = "# EVOKER 2"          # first line of EVOSETUP; older versions have no mark
@@ -88,6 +89,11 @@ POST_INSTALL_OFF = 0xA20
 INSTALL_HANDLE_OFF = 0xFD4
 INSTALL_MARK_OFF = 0xFD8
 ALLOC_RESULTS_OFF = 0x100
+
+
+def is_release_version(version):
+    return (isinstance(version, str) and len(version) <= VERSION_MAX and
+            re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", version) is not None)
 
 
 def is_file_name(name):
@@ -146,6 +152,8 @@ def load_package(package_dir):
         raise ValueError("package manifest must be an object")
     if package.get("format") != PACKAGE_FORMAT:
         raise ValueError("unsupported installer package format")
+    if "version" in package and not is_release_version(package["version"]):
+        raise ValueError("invalid installer package version")
     os_value = package.get("os")
     if isinstance(os_value, str):
         os_values = [os_value]

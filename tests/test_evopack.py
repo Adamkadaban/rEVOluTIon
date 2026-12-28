@@ -99,6 +99,19 @@ class ComposeTests(unittest.TestCase):
         package = evopack.load_package(self.root)
         self.assertEqual([a["id"] for a in package["apps"]], ["alpha", "beta", "gamma"])
 
+    def test_release_version_is_optional_and_checked_when_present(self):
+        for version in (None, "v2.2.0", "v2.3.0-rc.1", "v2.3.0+build.1"):
+            with self.subTest(version=version):
+                package = dict(self.package)
+                if version is not None:
+                    package["version"] = version
+                (self.root / "package.json").write_text(json.dumps(package))
+                self.assertEqual(evopack.load_package(self.root).get("version"), version)
+        for version in ("2.2.0", "v2.2", "v2.2.0-very-long-suffix", 2):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "version"):
+                (self.root / "package.json").write_text(json.dumps(dict(self.package, version=version)))
+                evopack.load_package(self.root)
+
     def test_resident_layout(self):
         resident = evopack.compose_resident(self.root, self.package)
         fields = struct.unpack_from("<II10I", resident, evopack.HEADER_OFF)

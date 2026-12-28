@@ -1,10 +1,12 @@
 import argparse
+import json
 import os
 import pathlib
 import stat
 import struct
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -64,6 +66,60 @@ class ResolveToolTests(unittest.TestCase):
             self.assertEqual(build_all.resolve_tool(str(tool)), os.path.abspath(str(tool)))
 
 
+class ReleaseVersionTests(unittest.TestCase):
+    def test_git_release_tag_and_explicit_override(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(build_all, "ROOT", pathlib.Path(td)), \
+                mock.patch.object(build_all.subprocess, "run") as git:
+            (pathlib.Path(td) / ".git").mkdir()
+            git.return_value = types.SimpleNamespace(returncode=0, stdout="v2.2.0\n")
+            self.assertEqual(build_all.release_version(), "v2.2.0")
+            self.assertEqual(git.call_args.args[0],
+                             ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"])
+            self.assertEqual(git.call_args.kwargs["cwd"], pathlib.Path(td))
+            git.reset_mock()
+            self.assertEqual(build_all.release_version("v2.3.0-rc.1"), "v2.3.0-rc.1")
+            git.assert_not_called()
+            for invalid in ("2.2.0", "v2.2.0-very-long-suffix", 'v2.2.0"; bad', ""):
+                with self.subTest(version=invalid), self.assertRaises(SystemExit):
+                    build_all.release_version(invalid)
+
+    def test_source_archive_falls_back_to_its_package(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "package.json").write_text(json.dumps({"version": "v2.1.0"}))
+            with mock.patch.object(build_all, "JAILBREAK", root), \
+                    mock.patch.object(build_all, "ROOT", root), \
+                    mock.patch.object(build_all.subprocess, "run", side_effect=FileNotFoundError) as git:
+                self.assertEqual(build_all.release_version(), "v2.1.0")
+                git.assert_not_called()     # not a checkout, so any tag is from another repository
+                (root / ".git").mkdir()
+                self.assertEqual(build_all.release_version(), "v2.1.0")
+                (root / "package.json").write_text(json.dumps({"version": "bad"}))
+                with self.assertRaisesRegex(SystemExit, "--version"):
+                    build_all.release_version()
+            with mock.patch.object(build_all, "JAILBREAK", root), \
+                    mock.patch.object(build_all, "ROOT", root), \
+                    mock.patch.object(build_all.subprocess, "run") as git:
+                (root / "package.json").write_text(json.dumps({"version": "v2.1.0"}))
+                for answer in (types.SimpleNamespace(returncode=1, stdout=""),
+                               types.SimpleNamespace(returncode=0, stdout="vunknown\n")):
+                    git.return_value = answer
+                    self.assertEqual(build_all.release_version(), "v2.1.0")
+
+    def test_launcher_embeds_the_version(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "launcher.c").touch()
+            with mock.patch.object(build_all, "ROOT", root), \
+                    mock.patch.object(build_all, "BUILD", root), \
+                    mock.patch.object(build_all, "CC", "my-cc"), \
+                    mock.patch.object(build_all, "run",
+                                      return_value=types.SimpleNamespace(stdout="")) as run:
+                build_all.build_launcher("launcher.c", str(root / "launcher.bin"), "v2.2.0")
+            self.assertIn('-DEVOKER_VERSION="v2.2.0"', run.call_args_list[0].args[0])
+
+
 class BuildAppTests(unittest.TestCase):
     def build(self, output):
         app = {"name": "demo", "title": "DEMO", "desc": ""}
@@ -115,11 +171,13 @@ class WritePackageTests(unittest.TestCase):
             with mock.patch.object(build_all, "build_app", lambda app: apps[app["name"]]), \
                     mock.patch("builtins.print"):
                 package = build_all.write_package(
-                    out, selected, bytes(evopack.APPS_START), bytes(alloc), 0, apps["one"])
+                    out, selected, bytes(evopack.APPS_START), bytes(alloc), 0, apps["one"], "v2.2.0")
             self.assertEqual({a["id"]: a["size"] for a in package["apps"]},
                              {name: len(data) for name, data in apps.items()})
             self.assertEqual(sorted(p.name for p in (out / "apps").iterdir()),
                              ["doom.evapp", "one.evapp", "two.evapp"])
+            self.assertEqual(package["version"], "v2.2.0")
+            self.assertEqual(json.loads((out / "package.json").read_text())["version"], "v2.2.0")
 
 
 if __name__ == "__main__":

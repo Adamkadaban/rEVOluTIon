@@ -361,6 +361,14 @@ int main(int argc, char **argv)
     fresh(); add("NOTES", 0, 90); scan(); archive_full = 1;
     PRESS(K_F3, K_RIGHT, K_DOWN, K_RIGHT, K_F2);
     CHECK(cleaned == 1 && entry("EVOKERCF") && file_count == 1 && options.theme == 1);
+    PRESS(K_F3, K_DOWN, K_DOWN);
+    char about[sizeof shown];
+    int n = 0;
+    for (const char *p = shown; *p; p++) if (*p != '|') about[n++] = *p;
+    about[n] = 0;
+    CHECK(strstr(about, "EVOKER" EVOKER_VERSION "BYAdam Hassan@adamkadaban"));
+    if (text_width(EVOKER_VERSION, 1) > PANE_W) CHECK(!SEES(EVOKER_VERSION));
+    selected[SETUP] = CLOCK;
     PRESS(K_F3, K_DOWN); CHECK(SEES("15:07"));
     selected[SETUP] = CLOCK;
     int used = entries;
